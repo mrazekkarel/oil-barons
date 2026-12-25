@@ -1,0 +1,32 @@
+# Oil Barons (working title)
+
+A browser game about buying land, surveying it and drilling for oil, for 1 to 8 players around one screen. It follows the rules of a 1980s DOS game, with all-new code, art, text and maps.
+
+## Play
+
+You need [Node.js](https://nodejs.org) 22 or newer. There is nothing to install.
+
+```
+npm start
+```
+
+Then open http://localhost:8080. The game saves itself in your browser after every step.
+
+## What's in this version
+
+- A new map every game, with 13 kinds of terrain and about 250 parcels
+- Land auctions against five computer companies
+- Surveys, drilling, dry holes and gushers
+- Royalties, debt and interest, and wells that run dry
+- Three ways to win: most money after a set number of turns, a race to a goal, or solo
+
+Not in yet: private land deals, news and disasters, Reality and Custom modes, sound. Online play is planned for version 2.
+
+## Development
+
+- `src/engine/`: the rules, with no screen code. The game state is plain data with its own random seed, so a saved game always plays out the same way.
+- `src/ui/`: the screen.
+- `src/config.js`: the game's name. Change it there.
+- `docs/rules.md`: every rule and formula, and where we differ from the original.
+
+Run the tests with `npm test`.

@@ -1,0 +1,213 @@
+# Game rules
+
+This is the rules spec for the browser remake. It describes how the 1980s original behaves, worked out by reading the game's logic, and written in our own words. No code, text, names, map or art from the original belongs in this repository. Company names, headlines, "you hit…" finds, place names and the map will all be new.
+
+Items marked **Decision** are where the remake has to differ from the original or fill a gap.
+
+## Overview
+
+- 1 to 8 players share one screen. Each runs an oil company.
+- The board is 50 × 40 squares. Each square has one of 13 terrain types.
+- Squares are grouped into parcels. Land is owned by the parcel, and wells are drilled on single squares.
+- Each player starts with $1,500,000 and 4 random parcels.
+- Net worth = cash + intrinsic value. Intrinsic value grows when you strike oil. Cash can go negative, which is debt.
+- Solo play: one person runs two companies against a target.
+
+**Winning** (chosen at setup)
+- **Goal game:** first to pass a net worth target, from $2 million up to $1 trillion.
+- **Timed game:** highest net worth after a set number of turns.
+- **Solo:** either company must reach `turns^(1 + skill/12) × $1.75M` plus up to $375,000, rounded down to a million, within the turn limit. Skill is 1 to 9.
+- The game also ends if anyone's cash passes +$1 trillion or debt passes −$1 trillion.
+
+## Order of a turn
+
+1. Land auction
+2. Private land deals (not in solo)
+3. Each player surveys and/or drills. After the last player there is a 7% chance that everyone gets another go.
+4. Royalties, tax and interest for each player
+5. Win check
+6. News: standings, wells running dry, an 8% chance of an election, then one event
+
+## Terrain (Classic)
+
+Oil = base chance factor. Life = how durable wells are, out of 1000. Payoff is in $ thousands. Survey and drill are cost factors.
+
+| # | Terrain | Oil | Life | Payoff | Survey | Drill |
+|---|---|---|---|---|---|---|
+| 1 | Desert | 91 | 780 | 375 | 1 | 3 |
+| 2 | Plains | 84 | 795 | 475 | 2 | 4 |
+| 3 | Brushland | 77 | 810 | 575 | 3 | 5 |
+| 4 | Ice pack | 65 | 840 | 700 | 5 | 7 |
+| 5 | Lake | 60 | 860 | 850 | 7 | 10 |
+| 6 | Coast | 55 | 870 | 1000 | 9 | 14 |
+| 7 | Forest | 51 | 890 | 1150 | 11 | 19 |
+| 8 | Mountains | 47 | 920 | 1300 | 14 | 24 |
+| 9 | Jungle | 43 | 930 | 1450 | 17 | 29 |
+| 10 | Swamp | 39 | 945 | 1600 | 21 | 47 |
+| 11 | Ocean | 35 | 965 | 1800 | 26 | 115 |
+| 12 | Arctic ocean | 31 | 975 | 2000 | 32 | 133 |
+| 13 | City | 20 | 750 | 4500 | 40 | 150 |
+
+Easy land is cheap to drill and likely to have oil, but pays little. Hard land is the reverse. Cities are closed to surveying and drilling at the start of a Classic game.
+
+## Land
+
+The original left land ownership to the plastic board, so the program only knew where wells were. The remake has to track it.
+
+When saving, the original has players list a single square for each parcel they own, so a parcel was several squares, outlined on the printed board. We don't have that board.
+
+**Decision:** the map generator draws about 250 irregular parcels of roughly 8 squares each. The computer picks a random square, and the parcel around it is the one offered.
+
+**Decision:** a rival company that wins an auction holds the parcel, but the land can come up for auction again. Wells stay with the company that drilled them, even if the land is sold.
+
+**Decision:** you may only survey and drill on parcels you own. The code never checks this, but starting parcels, auctions and land deals only make sense if it was the rule on the board.
+
+**Decision:** national parks and government reservations block new surveys and drilling on the whole parcel. Existing wells keep running.
+
+### Auctions
+
+- A turn has no auction 17% of the time. After an auction there is an 8% chance of another (Reality adds a further 18% roll).
+- The computer picks a random square and offers its parcel. In Classic, players may ask for a different one or skip.
+- If a player owns it, they choose whether to sell. The opening price is then divided by 5 (minimum $1,000) and the sale money goes to them.
+- **Opening price** = `$1,000 × F × H × Z × (1 + interest rate)`, where F is random 1 to 13, H is a random whole number from 1 to the turn number (at least 1), and `Z = 1 + G^1.85`. G is the number of squares with active wells within 3 squares of it.
+- Five computer companies bid. Each has a fixed reluctance from 0 to 1 (random, or set in options) and bids while it is below the current limit, which starts between 0.74 and 0.99.
+- Computer raises are normally `random(0 to G+H) × $1,000 + $1,000`, with occasional jumps: up to about $120,000 late in the bidding, more near wells, and up to $500,000 once the price is above $1 million.
+- A player must raise by at least $1,000 and at most $1 million. A big raise scares rivals off by lowering their limit: over 10% → 0.85, over 20% → 0.75, over 30% → 0.60, over 50% → 0.50.
+- Players may bid money they don't have and go into debt.
+- Once the auctioneer starts calling "going", the computer companies are done. Players can still bid, and each new bid restarts the call.
+- Bidding closes after roughly 20 steps, with a 3% chance per computer bid of closing suddenly.
+
+**Decision:** in the original, players grabbed a bid by pressing their number key. Keep that, and add on-screen buttons.
+
+### Private deals
+
+Any player can sell a parcel to another for an agreed price. The buyer must have the cash; no debt.
+
+## Surveying and drilling
+
+A player may survey as many sites as they like, but drilling one well ends their turn. A site with a well, a dry hole or a depleted well can't be used again.
+
+**Costs** (T is the terrain number)
+- Survey = `$1,000 × (S + random × (7S + 10T))` + any survey surcharge, where S is the survey factor
+- Rig and labor = `$5,700 × D + random × $23,000 × D` + any drilling surcharge, where D is the drill factor
+- Cost per foot = `1 + floor(D/10) + random × D`, rounded down
+- City sites also pay demolition: $10,000 to $910,000, plus up to $20,000 × turn. In a city there are two separate 8.2% chances, before and after paying, that public protest cancels the job with no refund.
+
+**Depth**
+- Maximum is 25,000 ft for ice, for everything from jungle up, and in Reality. Otherwise it is random between B and 2B thousand feet, where `B = 10 + floor(T/2)`, capped at 25,000.
+- Ice: oil is never above 19,000 ft. Oceans: oil is always below the sea floor, whose depth is shown. **Decision:** the remake picks a sea floor between 1,000 and 18,000 ft.
+
+**Chance of oil (Classic)**
+
+`chance = Oil/100 × random + 0.05 + A^1.33/7 + D^1.33/10 + S^1.45/33 + R^1.3/50`, capped at 96%
+
+A, D, S and R count active wells touching the site by side, touching by corner, in the ring two squares out, and in the ring three squares out. A gusher counts as two. So drilling beside existing wells is strongly rewarded.
+
+If there is oil, its depth is random between 1 ft and the maximum.
+
+**Survey result** = the true chance ± 15 points (Classic) or ± 9 (Reality), kept between 0% and 96%. Accuracy can be set in options from ± 5 to ± 45.
+
+**Decision:** the original re-rolls the chance and costs each time you open a site, even after surveying it, so an old survey can mean little. The remake fixes them the first time a site is opened, and only nearby wells change the chance.
+
+**Drilling**
+1. Choose the maximum depth or a shallower one, and pay rig cost + depth × cost per foot.
+2. If oil is at or above that depth, it's a strike. 6% of strikes are gushers, which count as two wells.
+3. Otherwise you may go deeper. The new cost per foot is D to 2D, and it adds up with each extension, to a limit of $1,000.
+4. Stopping, or reaching the maximum, leaves a dry hole.
+
+**On a strike**
+- Pay license fees of $1,000 to $1,000 × (5 + T), and fixtures of $1,000 × (D + up to D + up to 25T).
+- Intrinsic value rises by `Payoff × (random + random)` thousand dollars, doubled for a gusher.
+
+Forest and jungle surveys also offer to replant the land for $50,000 to $1 million. In the original it has no effect on play.
+
+## Royalties, tax and interest
+
+- Each well pays `Payoff × (0.67 to 1.67)` thousand dollars every turn. In Classic, city wells instead pay a random $1,000 to $7.8 million.
+- Tax is taken from royalties. It starts at 0% in Classic and 5% in Reality.
+- If royalties don't bring a player out of debt, interest is charged on the debt. The rate starts at 10%.
+
+## Wells running dry
+
+- **Classic:** happens on 35% of turns. The game makes between 1 and [number of players] passes over the terrain list, picking a random company each time. If it has a well there, the well fails with chance `1 − Life/1000`. The owner picks which one.
+- **Reality:** a random strip of 11 × 3 squares is checked, and each well in it has a 20% chance of failing, up to a random limit of 3 to 7 wells.
+- A gusher usually loses one of its two wells.
+
+## Events
+
+One event per turn. There is always a 0.8% chance of wealth redistribution first. Otherwise:
+
+| Turns | Congress | Company dilemma | Friendly events | Full table |
+|---|---|---|---|---|
+| 1–3 | 39% | 9% | 48%, of which free parcel is 20 points | 4%, mostly market news |
+| 4–11 | none | none | 40% | 60% |
+| 12 on | 26% | 11% | none directly | 63% |
+
+**Full table (out of 20):** investigation 3, lawsuit 3, maintenance fees 3, blowout 2, safety inspection 2, embargo 1, oil glut 1, price report 1, disaster 1, cost change 1, well fire 1, friendly event 1.
+
+**Friendly events**
+- **Free parcel:** the parcel around a random square goes to a random player, if unowned and not a park.
+- **Seepage:** a random player gets a free well on an unexplored square they own. Not on ice, lake, ocean or city.
+- **Windfall:** up to $6 million, plus up to $1 million for every 3 turns played. 42% of the time a surtax of 2% to 111% applies, so it can cost money.
+- **Interest rates:** double, fall 20%, rise 20%, jump to a random 0–75%, or drop to 3%. Kept between 1% and 75%.
+
+**Prices.** Each of these multiplies every terrain's payoff for the rest of the game (minimum 10).
+- Price report: usually ×0.6 to ×2.2, rising more often than falling.
+- Embargo: ×1 to ×3, and half the time it also opens cities, parks and reservations for the next turn. The other half, it is an ordinary price report.
+- Glut: ×0 to ×1, usually low.
+
+**Cost changes:** surveying or drilling surcharges go up, or are wiped.
+
+**Congress.** The President vetoes 30% of bills. Bills are equally likely:
+- new national park or reservation
+- grant to one player ($50,000 + up to $100,000 × turn)
+- ban on one terrain type, or lifting the ban if there is one
+- royalty tax up by as much as 25 points (6% chance of abolishing it instead)
+- survey surcharge
+- next auction and exploration skipped
+- tax on every company
+- payment to every company
+- Rare (1.5%): all companies are nationalized and the game ends.
+- In a timed game about to end, a park bill becomes an extension of 2 to 6 turns.
+
+**Accidents**
+- **Blowout / well fire:** the owner picks a response. The well is lost if it fails.
+
+| Response | Success | Cost |
+|---|---|---|
+| Expert | 95% | $5,000 + up to $75,000 × turn |
+| Mid-price | 63% | $2,000 + up to $35,000 × turn |
+| Cheap | 22% | $1,000 + up to $5,000 × turn |
+| Do it yourself | random | free |
+| Ignore | 0% | free |
+
+- Blowouts on water or swamp can cause a slick. Clean-up costs $5,000 + up to $25,000 × turn, or $500,000 + up to $125,000 × turn at sea. Ignoring it nearly always brings an investigation or lawsuit.
+- **Disaster:** the type depends on the region. A well hit is destroyed 10% of the time, unharmed 9%, and otherwise needs repairs of $25,000 + up to $15,000 × turn × T. Hurricanes start on the south-east coast and move 10 to 24 squares north-west, hitting wells on the way.
+
+**Law and paperwork**
+- **Maintenance:** $5,000 + up to $10,000 × turn per well, for everyone (55%) or one player. Players with no wells pay a small service charge.
+- **Safety inspection:** pay up to $500,000 × turn, fake it, bribe, or ignore. 10% of the time it's a commendation instead.
+- **Company dilemma:** a two-way choice for one player, such as a shady deal, a strike threat or waste disposal. The dishonest choice puts a mark on the company's record.
+- **Investigation:** goes to a company with a mark, or a random one. It misses its next turn. The next investigation event brings the verdict: 54% are dropped, and the rest go to trial.
+- **Lawsuit:** a claim of about $4,000 up to $173,000 × turn, which goes to trial.
+- **Trial:** choose a defense with a 93%, 66%, 33% or 22% chance of winning, dearest first, or defend yourself at random odds. Bribing the judge or calling in organized crime usually works but leaves a new mark.
+- **Wealth redistribution:** $50,000 × turn + up to $1 million moves from the richest to everyone, from the richest to the poorest, or from everyone to the poorest.
+
+## Game modes
+
+- **Classic:** everything above.
+- **Reality:** oil is placed under the board before play and never moves.
+  - 8 to 17 pools, about 255 to 400 squares of wandering path in total, each at 0 to 26,000 ft.
+  - Every terrain has payoff 2000 and life 800. Cities are open, parcels can't be swapped at auction, and tax starts at 5%.
+  - Survey factors, terrain 1 to 13: 10, 10, 20, 10, 10, 10, 15, 30, 25, 25, 30, 30, 40.
+  - Drill factors: 5, 5, 8, 10, 12, 5, 17, 25, 35, 40, 150, 160, 125.
+  - On oil, surveys read 41% to 91%. Off oil they read under 5%, or higher near a pool. 1.1% of surveys are pure noise. **Decision:** the original adds 70 points for each diagonal oil square but only 10 for each side-by-side one, which looks like a typo for 7. The remake uses 7.
+- **Quick:** either mode without news events or dry wells. After the first turn, 60% of turns skip the auction.
+- **Custom:** set each terrain's factors, shuffle or equalize the terrain order, let the computer pick everything in secret, or draw your own map.
+- **Options for any mode:** land supply, rival names and aggression, starting parcels (1 to 12) and cash, survey accuracy, secret goal or length, cities open, starting tax and interest.
+- Games can be saved and resumed.
+
+## Our own additions
+
+- **Map:** generated fresh, with ice in the north, ocean along the edges and desert in the south. **Decision:** we don't reuse the original map.
+- **Version 2:** online multiplayer. To make that easier, the rules engine will be separate from the screen and driven by a seeded random generator.
