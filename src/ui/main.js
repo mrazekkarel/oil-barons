@@ -11,6 +11,9 @@ import { animateDrill } from './drill-view.js';
 import { play, drillSound, soundOn, setSound, wakeSound } from './sound.js';
 import { netWorthChart } from './chart.js';
 import { showHelp } from './help.js';
+import { showLobby } from './lobby.js';
+import { hostGame, joinGame, newToken, cleanCode } from '../online/net.js';
+import { applyPatch } from '../online/view.js';
 
 const SAVE = 'oil-game-save';
 const app = document.getElementById('app');
@@ -21,6 +24,7 @@ let s = null; // the game
 let ui = null; // the page parts
 let view = {}; // what is open on screen but not part of the game
 let timer = null;
+let net = null; // the online game: its session, and the latest news about the table. Null when everyone is at this screen.
 
 const say = (text) => { live.textContent = text; };
 const place = (i) => { const [x, y] = xy(i); return `${x + 1}, ${y + 1}`; };
@@ -33,6 +37,7 @@ const percent = (v) => `${Math.round(v * 100)}%`;
 const row = (label, value, cls) => h('tr', { class: cls }, h('th', { scope: 'row' }, label), h('td', {}, value));
 
 function save() {
+  if (net) return; // the host's session saves online games
   try {
     if (s.phase === 'over') localStorage.removeItem(SAVE);
     else localStorage.setItem(SAVE, JSON.stringify(s));
@@ -45,17 +50,164 @@ function load() {
   } catch { return null; }
 }
 
-function setup() {
+function closeTable() {
   clearTimeout(timer);
   s = null;
+  view = {};
   ui?.watch.disconnect();
   ui = null;
+}
+
+function setup(notice = '', invite = null) {
+  closeTable();
   const saved = load();
   showSetup(app, {
-    saved,
+    saved, invite, notice, online: openGames(),
     onStart: (options) => start(g.newGame(options)),
     onResume: () => start(saved),
+    onHost: (options, name, summary) => host({ options, name, summary }),
+    onJoin: (code, name) => join({ code, name, token: newToken() }),
   });
+}
+
+// ----------------------------------------------------------- online games
+// This browser remembers the game it hosts and the one it joined, so both can
+// be picked up again. SEAT is only for this tab: with it, a reload goes
+// straight back to the table.
+
+const HOSTED = 'oil-game-hosted', JOINED = 'oil-game-joined', SEAT = 'oil-game-seat';
+const keep = (store, key, value) => {
+  try {
+    if (value === null) window[store].removeItem(key);
+    else window[store].setItem(key, JSON.stringify(value));
+  } catch { /* As in save(). */ }
+};
+const recall = (store, key) => { try { return JSON.parse(window[store].getItem(key)); } catch { return null; } };
+
+function hostedGame() {
+  const saved = recall('localStorage', HOSTED);
+  return saved?.room?.s && saved.room.s.phase !== 'over' && g.upgrade(saved.room.s) ? saved : null;
+}
+
+function openGames() {
+  const mine = hostedGame(), joined = recall('localStorage', JOINED), list = [];
+  if (mine) list.push({ text: `Online game you host: turn ${mine.room.s.turn}, ${mine.room.seats.map((seat) => seat.name).join(', ')}. Hosting a new one replaces it.`, label: 'Open it again', go: () => host({ saved: mine }) });
+  if (joined?.code) list.push({ text: `You were playing online as ${joined.name}, in game ${joined.code}.`, label: 'Go back to it', go: () => join(joined) });
+  return list;
+}
+
+function connect(open, seat) {
+  wakeSound();
+  closeTable();
+  keep('sessionStorage', SEAT, seat);
+  const mine = net = { status: null, room: null, queue: [], session: null };
+  // A session can still have something to say after we have left it.
+  const only = (fn) => (value) => { if (net === mine) fn(value); };
+  mine.session = open({
+    update: only(receive),
+    problem: only(problem),
+    status: only((text) => { net.status = text; if (ui) showStatus(); else lobby(); }),
+    end: only((text) => { net = null; keep('sessionStorage', SEAT, null); setup(text); }),
+  });
+  lobby();
+}
+
+const host = ({ options, name, summary, saved }) => connect((on) => hostGame({ options, name, summary, saved, on, onSave: (data) => keep('localStorage', HOSTED, data) }), { host: true });
+const join = ({ code, name, token }) => connect((on) => joinGame({ code, name, token, on }), { code, name, token });
+
+function leaveOnline() {
+  const { session } = net;
+  net = null;
+  keep('sessionStorage', SEAT, null);
+  if (session.isHost && !hostedGame()) keep('localStorage', HOSTED, null);
+  session.leave();
+  setup();
+}
+
+/** The Leave game button. A host who leaves stops the game for everyone, so ask first. */
+function leaveGame() {
+  if (!net) return setup();
+  if (!net.session.isHost || s?.phase === 'over') return leaveOnline();
+  const dialog = h('dialog', { class: 'help', 'aria-labelledby': 'leave-title' }, h('h2', { id: 'leave-title' }, 'Stop the game for everyone?'),
+    h('p', {}, 'You are the host, so the others can\'t go on without you. The game is saved, and you can open it again from the first page.'),
+    h('form', { method: 'dialog', class: 'row' }, h('button', { class: 'btn main', value: 'stay', autofocus: true }, 'Keep playing'), h('button', { class: 'btn', value: 'leave' }, 'Stop and leave')));
+  dialog.addEventListener('close', () => { dialog.remove(); if (dialog.returnValue === 'leave' && net) leaveOnline(); });
+  document.body.append(dialog);
+  return dialog.showModal();
+}
+
+function lobby() {
+  if (net.session) showLobby(app, { session: net.session, room: net.room, status: net.status, onLeave: leaveOnline });
+}
+
+function showStatus() {
+  ui.lost.hidden = !net?.status;
+  ui.lost.textContent = net?.status ?? '';
+}
+
+/** Takes in what the host sent. While the drill runs it waits, so as not to give the result away. */
+function receive(message) {
+  if (view.animating) return void net.queue.push(message);
+  const old = s, was = net.room;
+  net.room = message;
+  if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  if (!message.patch) {
+    if (ui) closeTable();
+    return lobby();
+  }
+  s = applyPatch(old, message.patch);
+  if (!net.session.isHost) {
+    const { code } = net.session, { name, token } = recall('sessionStorage', SEAT) ?? {};
+    if (token) keep('localStorage', JOINED, s.phase === 'over' ? null : { code, name, token });
+  }
+  if (!ui) return start(s);
+  const d = s.drill;
+  if (s.phase !== old.phase || s.turn !== old.turn || s.current !== old.current || (old.drill && !d)) Object.assign(view, { select: null, depth: undefined });
+  if (d && d.stage !== 'protest' && (d.square !== old.drill?.square || d.depth !== old.drill.depth) && !document.hidden) view.fresh = true;
+  const i = view.select;
+  if (i !== null && old.sites[i].status === 'new' && s.sites[i].status === 'surveyed') { say(`${s.sites[i].survey}% chance of oil`); play('survey'); }
+  if (!g.dealsOpen(s) || (view.deal && !landOf(view.deal.from).length)) view.deal = null;
+  const { you } = message, typing = view.deal || (was.info.hand === you && message.info.hand === you);
+  return render(!typing); // don't wipe a form that someone is filling in
+}
+
+/** The drill has reached the bottom. Shows the result, and whatever came in meanwhile. */
+function landed(token) {
+  if (view.animating !== token) return;
+  view.animating = null;
+  const waiting = net?.queue.splice(0) ?? [];
+  if (!waiting.length) render();
+  waiting.forEach(receive);
+}
+
+function problem(text) {
+  const line = ui?.panel.querySelector('[role=alert]');
+  if (line) line.textContent = text;
+  else if (ui) ui.panel.prepend(h('p', { class: 'note warn', role: 'alert' }, text));
+  say(text);
+}
+
+const act = (type, more = {}) => net.session.act({ type, step: net.room.info.step, ...more });
+const me = () => net.room.you;
+const absent = (p) => { const seat = net.room.info.seats[p]; return !seat.online || seat.away; };
+/** May this screen move for a company? The host also moves for whoever is missing. */
+const mine = (p) => !net || p === me() || (net.session.isHost && absent(p));
+const names = (list) => list.map((p) => s.players[p].name).join(', ');
+
+/** Shows the buttons to whoever has the move, and tells the others who they are waiting for. */
+function mover(p, ...controls) {
+  if (mine(p)) return [net && p !== me() && h('p', { class: 'note' }, `${s.players[p].name} isn't here, so you play for them.`), controls];
+  const name = s.players[p].name;
+  return h('div', { class: 'wait' }, h('p', {}, absent(p) ? `${name} isn't here. The host plays for them.` : `Waiting for ${name}.`),
+    net.session.isHost && button(`Play for ${name}`, () => act('away', { seat: p })));
+}
+
+/** A button that turns the page. Online, the page turns when everyone has pressed it. */
+function turnButton(label, action) {
+  if (!net) return button(label, then(action), true);
+  const { votes } = net.room.info, left = s.players.map((_, p) => p).filter((p) => !absent(p) && !votes.includes(p));
+  if (!votes.includes(me())) return [button(label, () => act('ready'), true), votes.length > 0 && h('p', { class: 'muted' }, `Ready: ${names(votes)}.`)];
+  return h('div', { class: 'wait' }, h('p', {}, `Waiting for ${names(left)}.`), net.session.isHost && button('Go on without waiting', () => act('force')));
 }
 
 function soundButton() {
@@ -92,14 +244,16 @@ function start(state) {
     board, canvas,
     tip: h('div', { class: 'tip', hidden: true }),
     turn: h('span', { class: 'num' }), target: h('span', { class: 'num' }), oil: h('span', { class: 'num' }),
+    lost: h('p', { class: 'lost', role: 'status', hidden: true }),
     map: h('div', { class: 'map' }), panel: h('section', { class: 'panel', 'aria-label': 'Your move', tabindex: '-1' }),
     strip: h('div', { class: 'strip', style: { '--n': s.players.length } }),
   };
   ui.map.append(canvas, ui.tip);
   app.replaceChildren(h('main', { class: 'game' },
-    h('header', { class: 'bar' }, h('h1', {}, GAME_TITLE), ui.turn, ui.target, ui.oil, 
-      h('div', { class: 'tools' }, h('button', { type: 'button', onclick: showHelp }, 'Help'), soundButton(), h('button', { type: 'button', onclick: setup }, 'Leave game'))),
-    ui.map, ui.panel, ui.strip));
+    h('header', { class: 'bar' }, h('h1', {}, GAME_TITLE), ui.turn, ui.target, ui.oil, net && h('span', { class: 'num' }, `Game ${net.session.code}`),
+      h('div', { class: 'tools' }, h('button', { type: 'button', onclick: showHelp }, 'Help'), soundButton(), h('button', { type: 'button', onclick: leaveGame }, 'Leave game'))),
+    ui.lost, ui.map, ui.panel, ui.strip));
+  showStatus();
   canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') hover(board.squareAt(e)); });
   canvas.addEventListener('pointerleave', () => hover(null));
   canvas.addEventListener('click', (e) => { const i = board.squareAt(e); if (i !== null) choose(i); });
@@ -148,10 +302,10 @@ function hover(i) {
 }
 
 function clickable(i) {
-  if (s.phase === 'field') return !s.drill && !g.blocked(s, i);
   if (view.deal) return s.owners[s.parcel[i]] === view.deal.from;
-  if (s.phase === 'news') return s.news.pick !== null && n.canSeep(s, s.news.player, i);
-  return s.phase === 'dry' && s.dryQueue.length > 0 && g.dryChoices(s, s.dryQueue[0]).includes(i);
+  if (s.phase === 'field') return mine(s.current) && !s.drill && !g.blocked(s, i);
+  if (s.phase === 'news') return s.news.pick !== null && mine(s.news.player) && n.canSeep(s, s.news.player, i);
+  return s.phase === 'dry' && s.dryQueue.length > 0 && mine(s.dryQueue[0].player) && g.dryChoices(s, s.dryQueue[0]).includes(i);
 }
 
 function choose(i) {
@@ -162,9 +316,16 @@ function choose(i) {
     return;
   }
   if (s.phase === 'field' && !s.drill) {
+    if (!mine(s.current)) return;
+    if (view.select !== i) view.depth = undefined;
     view.select = i;
-    if (!g.blocked(s, i)) g.siteSheet(s, i);
+    if (!g.blocked(s, i)) {
+      if (!net) g.siteSheet(s, i);
+      else if (!s.sites[i].sheet) act('open', { i });
+    }
     render();
+  } else if (net) {
+    if (clickable(i)) act(s.phase === 'dry' ? 'dry' : 'pick', { i });
   } else if (s.phase === 'dry' && g.chooseDry(s, i)) render();
   else if (s.phase === 'news' && n.pickSquare(s, i)) render();
 }
@@ -186,14 +347,14 @@ function moveCursor(e) {
 // ----------------------------------------------------------------- render
 
 function drawStrip() {
-  ui.strip.replaceChildren(...s.players.map((p, i) => h('div', { class: s.phase === 'field' && s.current === i ? 'on' : null, style: { '--c': COLORS[i] } },
-    h('div', { class: 'who' }, badge(i), h('span', {}, p.name)),
+  ui.strip.replaceChildren(...s.players.map((p, i) => h('div', { class: [s.phase === 'field' && s.current === i && 'on', net && absent(i) && 'gone'].filter(Boolean).join(' '), style: { '--c': COLORS[i] } },
+    h('div', { class: 'who' }, badge(i), h('span', {}, p.name, net && i === me() && ' (you)', net && absent(i) && ' (away)')),
     h('dl', {},
       h('div', {}, h('dt', {}, 'Cash'), h('dd', { class: `num ${p.cash < 0 ? 'bad' : ''}` }, shortMoney(p.cash))),
       h('div', {}, h('dt', {}, 'Worth'), h('dd', { class: 'num' }, shortMoney(g.netWorth(p))))))));
 }
 
-function render() {
+function render(panel = true) {
   clearTimeout(timer);
   save();
   ui.turn.textContent = s.turnLimit && !s.secret ? `Turn ${s.turn} of ${s.turnLimit}` : `Turn ${s.turn}`;
@@ -212,6 +373,7 @@ function render() {
 
   cue();
   const screens = { auction: auctionScreen, field: fieldScreen, report: reportScreen, dry: dryScreen, news: newsScreen, over: overScreen };
+  if (!panel) return;
   ui.panel.classList.toggle('paper', s.phase === 'news');
   show(view.deal ? dealScreen() : screens[s.phase]());
 }
@@ -222,32 +384,45 @@ function show(parts) {
   if (hadFocus) (ui.panel.querySelector('[autofocus]') ?? ui.panel.querySelector('.btn.main') ?? ui.panel).focus({ preventScroll: true });
 }
 
-const then = (action) => () => { action(); render(); };
+/** A handler for a button. Online, "move" is sent to the host instead, and the screen changes when the answer comes. */
+const then = (action, move) => () => {
+  if (net && move) return act(...move);
+  action();
+  return render();
+};
 
 // ---------------------------------------------------------------- auction
 
 function auctionScreen() {
   const a = s.auction;
   if (a.stage === 'none') {
-    return [h('h2', {}, 'No land for sale'), h('p', {}, 'Nothing is up for auction this turn.'), button('Go to drilling', then(() => g.leaveAuction(s)), true), dealButton()];
+    return [h('h2', {}, 'No land for sale'), h('p', {}, 'Nothing is up for auction this turn.'), turnButton('Go to drilling', () => g.leaveAuction(s)), dealButton()];
   }
   if (a.stage === 'offer') {
     return [h('h2', {}, 'Land auction'), ...parcelInfo(a),
       a.seller !== null
         ? [who(a.seller), h('p', {}, `This land belongs to ${s.players[a.seller].name}. Do you want to sell it?`),
-          h('div', { class: 'row' }, button('Sell it', then(() => g.openAuction(s)), true), button('Keep it', then(() => g.offerParcel(s))))]
-        : button('Start the bidding', then(() => g.openAuction(s)), true),
-      h('div', { class: 'row' }, a.seller === null && s.swap && button('Offer a different one', then(() => g.offerParcel(s))),
-        button('Skip the auction', then(() => g.leaveAuction(s)))), dealButton()];
+          mover(a.seller, h('div', { class: 'row' }, button('Sell it', then(() => g.openAuction(s), ['sell', { yes: true }]), true), button('Keep it', then(() => g.offerParcel(s), ['sell', { yes: false }]))))]
+        : button('Start the bidding', then(() => g.openAuction(s), ['vote', { choice: 'start' }]), true),
+      (!net || a.seller === null) && h('div', { class: 'row' }, a.seller === null && s.swap && button('Offer a different one', then(() => g.offerParcel(s), ['vote', { choice: 'other' }])),
+        button('Skip the auction', then(() => g.leaveAuction(s), ['vote', { choice: 'skip' }]))),
+      net && a.seller === null && offerVotes(), dealButton()];
   }
   if (a.stage === 'sold') {
     const sold = a.bidder !== null;
     say(sold ? `Sold to ${g.bidderName(s, a.bidder)} for ${money(a.price)}` : 'Not sold');
     return [h('h2', {}, sold ? 'Sold!' : 'No bids'),
       sold ? [who(a.bidder), h('p', { class: 'big' }, money(a.price))] : h('p', {}, 'Nobody wanted this one.'),
-      button('Go to drilling', then(() => g.leaveAuction(s)), true), dealButton()];
+      turnButton('Go to drilling', () => g.leaveAuction(s)), dealButton()];
   }
   return bidding();
+}
+
+function offerVotes() {
+  const { votes } = net.room.info;
+  return [h('p', { class: 'muted' }, 'Bidding starts as soon as one of you wants it. ', s.swap ? 'For anything else, you all have to vote.' : 'To skip it, you all have to agree.'),
+    votes.length > 0 && h('p', {}, `Voted: ${names(votes)}.`),
+    votes.includes(me()) && net.session.isHost && button('Count the votes now', () => act('force'))];
 }
 
 function parcelInfo(a) {
@@ -262,19 +437,23 @@ function parcelInfo(a) {
 
 function bidding() {
   const a = s.auction;
-  if (view.bidder !== undefined && view.bidder !== null) return bidForm(view.bidder);
-  timer = setTimeout(then(() => g.auctionTick(s)), a.patience > 20 ? 1100 : 600);
-  const call = ['', 'Going once…', 'Going twice…'][a.calls];
+  const hand = net ? net.room.info.hand : view.bidder ?? null;
+  if (hand !== null && (!net || hand === me())) return bidForm(hand);
+  if (!net) timer = setTimeout(then(() => g.auctionTick(s)), a.patience > 20 ? 1100 : 600);
+  const call = ['', 'Going once…', 'Going twice…'][a.calls], others = net && hand !== null;
   return [h('h2', {}, call || 'Bidding is open'),
     h('div', {}, h('p', { class: 'muted' }, a.bidder === null ? 'Opening price' : 'Highest bid'), h('p', { class: 'big' }, money(a.price))),
     a.bidder !== null && who(a.bidder),
-    h('p', {}, call ? 'The rival companies are done. Last chance to bid!' : 'Press your number, or your name, to bid. The clock stops while you decide.'),
-    h('div', { class: 'bidders' }, s.players.map((p, i) => h('button', { type: 'button', style: { '--c': COLORS[i] }, disabled: i === a.seller, onclick: () => raiseHand(i) }, badge(i), h('span', {}, p.name)))),
+    h('p', {}, others ? `${s.players[hand].name} is thinking about a bid. The clock has stopped.` : call ? 'The rival companies are done. Last chance to bid!'
+      : `Press ${net ? 'the button' : 'your number, or your name,'} to bid. The clock stops while you decide.`),
+    net ? button(me() === a.seller ? 'You can\'t bid on your own land' : 'Make a bid', () => raiseHand(me()), true, { disabled: others || me() === a.seller })
+      : h('div', { class: 'bidders' }, s.players.map((p, i) => h('button', { type: 'button', style: { '--c': COLORS[i] }, disabled: i === a.seller, onclick: () => raiseHand(i) }, badge(i), h('span', {}, p.name)))),
     h('ul', { class: 'bids' }, a.log.slice(-5).reverse().map((bid) => h('li', {}, h('span', {}, g.bidderName(s, bid.bidder)), h('span', { class: 'num' }, money(bid.price)))))];
 }
 
 function raiseHand(p) {
   if (s?.auction?.stage !== 'bidding' || p === s.auction.seller || view.bidder != null) return;
+  if (net) return void (p === me() && act('hand'));
   view.bidder = p;
   render();
 }
@@ -297,18 +476,19 @@ function bidForm(p) {
     style: { display: 'grid', gap: '12px' },
     onsubmit: (e) => {
       e.preventDefault();
-      const problem = g.placeBid(s, p, Math.round(amount()));
-      if (problem) { error.textContent = problem; return; }
+      if (net) return void act('bid', { amount: Number.isFinite(amount()) ? Math.round(amount()) : 0 });
+      const wrong = g.placeBid(s, p, Math.round(amount()));
+      if (wrong) { error.textContent = wrong; return; }
       close();
       render();
     },
   }, h('label', { class: 'field' }, h('span', {}, 'Your bid, in thousands'), input), total,
   h('div', { class: 'row' }, add(10_000), add(50_000), add(250_000)),
   error,
-  h('div', { class: 'row' }, h('button', { class: 'btn main' }, 'Place bid'), button('Never mind', then(close))));
+  h('div', { class: 'row' }, h('button', { class: 'btn main' }, 'Place bid'), button('Never mind', then(close, ['unhand']))));
   const cash = s.players[p].cash;
   queueMicrotask(() => { input.focus(); input.select(); });
-  return [who(p), h('h2', {}, `Beat ${money(a.price)}`), h('p', {}, `You have ${money(cash)}. `, 'You may bid more than that and go into debt.'), form];
+  return [who(p), h('h2', {}, `Beat ${money(a.price)}`), h('p', {}, `You have ${money(cash)}. `, 'You may bid more than that and go into debt.', net && ' The others wait 20 seconds at most.'), form];
 }
 
 document.addEventListener('keydown', (e) => {
@@ -327,7 +507,30 @@ const landOf = (p) => s.owners.flatMap((owner, parcel) => (owner === p ? [parcel
 function dealButton() {
   const sellers = s.players.map((_, p) => p).filter((p) => landOf(p).length);
   if (!g.dealsOpen(s) || !sellers.length) return null;
+  if (net) {
+    const from = landOf(me()).length ? me() : sellers[0];
+    return [openDeals(), button('Offer someone a land deal', then(() => { view.deal = { from, to: from === me() ? (me() ? 0 : 1) : me(), parcel: null, price: '' }; }))];
+  }
   return button('Sell land to each other', then(() => { view.deal = { from: sellers[0], to: sellers[0] ? 0 : 1, parcel: null, price: '' }; }));
+}
+
+/** Online, both sides have to agree to a deal: these are the offers you made or got. */
+function openDeals() {
+  return net.room.info.deals.filter((d) => d.from === me() || d.to === me()).map((d) => {
+    const selling = d.from === me(), other = s.players[selling ? d.to : d.from].name, squares = g.parcelSquares(s, d.parcel);
+    const what = `${plural(squares.length, 'square')} at ${place(squares[0])} for ${money(d.price)}`;
+    const answer = (yes) => () => act('answerDeal', { id: d.id, yes });
+    if (d.by === me()) return h('div', { class: 'deal' }, h('p', {}, `You offered to ${selling ? 'sell' : 'buy'} ${what}. Waiting for ${other}.`), button('Take it back', answer(false)));
+    return h('div', { class: 'deal' }, h('p', {}, `${other} wants to ${selling ? 'buy' : 'sell you'} ${what}.`),
+      h('div', { class: 'row' }, button(selling ? 'Sell it' : 'Buy it', answer(true)), button('No, thanks', answer(false)),
+        button('Show on the map', () => { ui.board.focus = d.parcel; ui.board.draw(s); })));
+  });
+}
+
+/** Online you can only trade for yourself, so one side of a deal is always you. */
+function keepMeIn(d, changed) {
+  if (d.from === me() || d.to === me()) return;
+  d[changed === 'from' ? 'to' : 'from'] = me();
 }
 
 function dealScreen() {
@@ -338,7 +541,7 @@ function dealScreen() {
   const options = (list, chosen, name) => list.map((v) => h('option', { value: v, selected: v === chosen }, name(v)));
   const everyone = s.players.map((_, p) => p);
   const pickOne = (label, list, key, name) => h('label', { class: 'field' }, h('span', {}, label),
-    h('select', { onchange: (e) => { d[key] = list[e.target.selectedIndex]; if (key === 'from' && d.to === d.from) d.to = d.from ? 0 : 1; render(); } }, options(list, d[key], name)));
+    h('select', { onchange: (e) => { d[key] = list[e.target.selectedIndex]; if (key === 'from' && d.to === d.from) d.to = d.from ? 0 : 1; if (net && key !== 'parcel') keepMeIn(d, key); render(); } }, options(list, d[key], name)));
   const price = h('input', { type: 'text', inputmode: 'numeric', value: d.price, autocomplete: 'off', oninput: (e) => { d.price = e.target.value; } });
   const around = (parcel) => { const squares = g.parcelSquares(s, parcel); return `${plural(squares.length, 'square')} at ${place(squares[0])}`; };
   const wells = g.parcelSquares(s, d.parcel).filter((i) => s.sites[i].status === 'well').length;
@@ -348,9 +551,10 @@ function dealScreen() {
       onsubmit: (e) => {
         e.preventDefault();
         const amount = Number(d.price.replace(/[\s,$]/g, '') || NaN), { from, to } = d;
-        const problem = g.sellLand(s, from, to, d.parcel, amount);
-        if (problem) { error.textContent = problem; return; }
+        const wrong = net ? g.dealProblem(s, from, to, d.parcel, amount) : g.sellLand(s, from, to, d.parcel, amount);
+        if (wrong) { error.textContent = wrong; return; }
         view.deal = null;
+        if (net) { act('deal', { from, to, parcel: d.parcel, price: amount }); render(); return; }
         say(`${s.players[to].name} bought land from ${s.players[from].name} for ${money(amount)}`);
         render();
       },
@@ -358,20 +562,22 @@ function dealScreen() {
     pickOne('Seller', everyone.filter((p) => landOf(p).length), 'from', (p) => s.players[p].name),
     pickOne('Land, or choose it on the map', mine, 'parcel', around),
     wells > 0 && h('p', { class: 'note' }, 'Wells on this land stay with the company that drilled them.'),
-    pickOne('Buyer', everyone.filter((p) => p !== d.from), 'to', (p) => s.players[p].name),
+    pickOne('Buyer', everyone.filter((p) => p !== d.from && (!net || p === me() || landOf(me()).length > 0)), 'to', (p) => s.players[p].name),
     h('p', {}, `${s.players[d.to].name} has ${money(s.players[d.to].cash)}. You can't go into debt for a private deal.`),
     h('label', { class: 'field' }, h('span', {}, 'Agreed price, in dollars'), price), error,
-    h('div', { class: 'row' }, h('button', { class: 'btn main' }, 'Make the deal'), button('Cancel', then(() => { view.deal = null; }))))];
+    h('div', { class: 'row' }, h('button', { class: 'btn main' }, net ? 'Send the offer' : 'Make the deal'), button('Cancel', then(() => { view.deal = null; }))))];
 }
 
 // --------------------------------------------------------------- drilling
 
-const endGo = then(() => { view = { select: null, heard: view.heard }; g.endGo(s); });
+const endGo = then(() => { view = { select: null, heard: view.heard }; g.endGo(s); }, ['endGo']);
 
 function fieldScreen() {
   if (s.drill) return drillScreen();
   const p = s.current, i = view.select;
   const head = [who(p), missedNote(), s.bonusRound && h('p', { class: 'note warn' }, 'Demand for oil has jumped. Everyone gets another go this turn.')];
+  if (!mine(p)) return [...head, h('h2', {}, 'Looking for oil'), mover(p), conditions(), legend()];
+  if (net && p !== me()) head.push(mover(p));
   if (i === null || i === undefined) {
     const work = g.hasWork(s, p);
     return [...head, h('h2', {}, work ? 'Pick a square to drill' : 'Nowhere to drill'),
@@ -382,19 +588,22 @@ function fieldScreen() {
   const reason = g.blocked(s, i), name = TERRAIN[s.terrain[i]].name;
   if (reason) return [...head, h('h2', {}, name), h('p', {}, reason), button('End go without drilling', endGo), conditions(), legend()];
 
+  if (net && !s.sites[i].sheet) return [...head, h('h2', {}, name), h('p', {}, 'Asking what it costs…')];
   const sheet = g.siteSheet(s, i), site = s.sites[i], wells = g.wellsNear(s, i);
   const surveyCost = g.surveyCost(s, i), rigCost = g.rigCost(s, i);
   const near = wells.beside + wells.diagonal + wells.second + wells.third;
   const cost = h('span', { class: 'num' });
   const label = h('span', { class: 'num' });
   const drillButton = button('Drill', () => {
+    if (net) return void act('drill', { i, depth: Number(depth.value) });
     g.startDrill(s, i, Number(depth.value));
-    view.fresh = true;
+    view.fresh = s.drill.stage !== 'protest';
     render();
   }, site.status === 'surveyed');
   const depth = h('input', { type: 'range', min: 1000, max: sheet.maxDepth, step: 500, value: view.depth ?? sheet.maxDepth, 'aria-label': 'Drilling depth in feet' });
   const update = () => {
     const d = Number(depth.value);
+    if (view.depth !== undefined || d !== sheet.maxDepth) view.depth = d;
     label.textContent = feet(d);
     cost.textContent = money(rigCost + d * sheet.perFoot);
   };
@@ -415,7 +624,7 @@ function fieldScreen() {
     h('div', {}, h('p', {}, 'Drill to ', label), depth),
     h('table', { class: 'sheet' }, h('tbody', {}, row('Cost to drill', cost, 'total'))),
     h('div', { class: 'row' },
-      site.status === 'new' && button(`Survey first (${shortMoney(surveyCost)})`, then(() => { view.depth = Number(depth.value); say(`${g.survey(s, i)}% chance of oil`); play('survey'); }), true),
+      site.status === 'new' && button(`Survey first (${shortMoney(surveyCost)})`, then(() => { view.depth = Number(depth.value); say(`${g.survey(s, i)}% chance of oil`); play('survey'); }, ['survey', { i }]), true),
       drillButton),
     button('End go without drilling', endGo)];
 }
@@ -423,12 +632,14 @@ function fieldScreen() {
 function drillScreen() {
   const d = s.drill, i = d.square, player = s.players[s.current], sheet = s.sites[i].sheet;
   if (d.stage === 'protest') {
-    return [who(s.current), h('h2', {}, 'Protesters stopped the job'), h('p', {}, `The city won't let you drill here. Cost so far: ${money(d.spent)}, with no refund.`), button('Finish', endGo, true)];
+    return [who(s.current), h('h2', {}, 'Protesters stopped the job'), h('p', {}, `The city won't let you drill here. Cost so far: ${money(d.spent)}, with no refund.`), mover(s.current, button('Finish', endGo, true))];
   }
   const canvas = h('canvas', { class: 'drill', role: 'img', 'aria-label': `Drill at ${feet(d.depth)}` });
   if (view.fresh) {
     view.fresh = false;
-    queueMicrotask(() => animateDrill(canvas, { terrain: s.terrain[i], sheet, from: d.from, to: d.depth, strike: d.stage === 'strike', gusher: d.wells > 1, onDrill: drillSound, done: render }));
+    const token = view.animating = {};
+    if (net) setTimeout(() => landed(token), 6000); // in case the browser stops drawing, as it does in a hidden tab
+    queueMicrotask(() => animateDrill(canvas, { terrain: s.terrain[i], sheet, from: d.from, to: d.depth, strike: d.stage === 'strike', gusher: d.wells > 1, onDrill: drillSound, done: () => landed(token) }));
     // Cash and board already include the result, so hide it until the bit arrives.
     ui.board.draw({ ...s, sites: s.sites.map((site, k) => (k === i ? { status: 'surveyed', survey: '…' } : site)) });
     return [who(s.current), h('h2', {}, 'Drilling…'), canvas];
@@ -439,12 +650,12 @@ function drillScreen() {
     return [who(s.current), h('h2', {}, d.wells > 1 ? 'It\'s a gusher!' : 'You struck oil!'), canvas,
       h('p', {}, `Oil at ${feet(d.depth)}. `, d.wells > 1 ? 'A gusher pays as much as two wells every turn.' : 'This well pays royalties every turn.'),
       h('table', { class: 'sheet' }, h('tbody', {}, row('Drilling', money(d.spent)), row('Licenses and fittings', money(d.fees)), row('Added to company value', h('span', { class: 'good' }, money(d.value)), 'total'))),
-      button('Finish', endGo, true)];
+      mover(s.current, button('Finish', endGo, true))];
   }
   if (d.stage === 'dry') {
     say('Dry hole');
     return [who(s.current), h('h2', {}, 'Dry hole'), canvas, h('p', {}, `At ${feet(d.depth)} you hit ${d.find}. No oil here.`),
-      h('table', { class: 'sheet' }, h('tbody', {}, row('Drilling', money(d.spent), 'total'))), button('Finish', endGo, true)];
+      h('table', { class: 'sheet' }, h('tbody', {}, row('Drilling', money(d.spent), 'total'))), mover(s.current, button('Finish', endGo, true))];
   }
   const label = h('span', { class: 'num' }), cost = h('span', { class: 'num' });
   const depth = h('input', { type: 'range', min: Math.min(sheet.maxDepth, d.depth + 500), max: sheet.maxDepth, step: 500, value: sheet.maxDepth, 'aria-label': 'New depth in feet' });
@@ -454,9 +665,15 @@ function drillScreen() {
   say(`No oil at ${feet(d.depth)}`);
   return [who(s.current), h('h2', {}, 'Nothing yet'), canvas,
     h('p', {}, `At ${feet(d.depth)} you hit ${d.find}. Going deeper now costs ${money(d.perFoot)} a foot.`),
+    mover(s.current,
     h('div', {}, h('p', {}, 'Go down to ', label), depth),
     h('table', { class: 'sheet' }, h('tbody', {}, row('Your cash', money(player.cash)), row('Extra cost', cost, 'total'))),
-    h('div', { class: 'row' }, button('Drill deeper', then(() => { g.drillDeeper(s, Number(depth.value)); view.fresh = true; }), true), button('Give up', then(() => g.stopDrill(s))))];
+    h('div', { class: 'row' }, button('Drill deeper', () => {
+      if (net) return void act('deeper', { depth: Number(depth.value) });
+      g.drillDeeper(s, Number(depth.value));
+      view.fresh = true;
+      render();
+    }, true), button('Give up', then(() => g.stopDrill(s), ['stop']))))];
 }
 
 const nearNote = (near) => (s.pools ? `${plural(near, 'active well')} close by. A pool may reach this far.` : `${plural(near, 'active well')} close by, which makes oil more likely.`);
@@ -523,7 +740,7 @@ function reportScreen() {
           row('Cash', h('span', { class: r.cash < 0 ? 'bad' : null }, money(r.cash)), 'total'))),
         s.records[p] && h('p', { class: 'note' }, `On record for ${n.MARKS[s.records[p]]}.${s.underInvestigation === p ? ' Under investigation.' : ''}`));
     }),
-    button(s.winner ? 'See who won' : 'Next', then(() => g.leaveReport(s)), true)];
+    turnButton(s.winner ? 'See who won' : 'Next', () => g.leaveReport(s))];
 }
 
 function dryScreen() {
@@ -532,10 +749,10 @@ function dryScreen() {
   if (next) {
     const choices = g.dryChoices(s, next);
     return [h('h2', {}, 'A well is running dry'), log, who(next.player),
-      h('p', {}, `One of your ${TERRAIN[next.terrain].name.toLowerCase()} wells has failed. Choose which one to close, here or on the board.`),
-      h('div', { class: 'row' }, choices.map((i) => button(`${place(i)}${s.sites[i].wells > 1 ? ' (gusher)' : ''}`, () => choose(i))))];
+      h('p', {}, `One of ${mine(next.player) ? 'your' : 'their'} ${TERRAIN[next.terrain].name.toLowerCase()} wells has failed.${mine(next.player) ? ' Choose which one to close, here or on the board.' : ''}`),
+      mover(next.player, h('div', { class: 'row' }, choices.map((i) => button(`${place(i)}${s.sites[i].wells > 1 ? ' (gusher)' : ''}`, () => choose(i)))))];
   }
-  return [h('h2', {}, 'Wells run dry'), log, button('Next', then(() => g.leaveDry(s)), true)];
+  return [h('h2', {}, 'Wells run dry'), log, turnButton('Next', () => g.leaveDry(s))];
 }
 
 function newsScreen() {
@@ -545,8 +762,10 @@ function newsScreen() {
     h('h2', {}, news.title),
     news.player !== null && who(news.player),
     news.text.map((line) => h('p', {}, line)),
-    news.choices && h('div', { class: 'answers' }, news.choices.map((c, k) => h('button', { type: 'button', class: 'btn', onclick: then(() => n.answerNews(s, k)) }, c.label, h('small', {}, c.hint)))),
-    !news.choices && !news.pick && button(s.winner ? 'See who won' : 'Turn the page', then(() => n.leaveNews(s)), true)];
+    news.choices && !mine(news.player) && h('ul', { class: 'options' }, news.choices.map((c) => h('li', {}, c.label))),
+    news.choices && mover(news.player, h('div', { class: 'answers' }, news.choices.map((c, k) => h('button', { type: 'button', class: 'btn', onclick: then(() => n.answerNews(s, k), ['answer', { k }]) }, c.label, h('small', {}, c.hint))))),
+    news.pick && mover(news.player),
+    !news.choices && !news.pick && turnButton(s.winner ? 'See who won' : 'Turn the page', () => n.leaveNews(s))];
 }
 
 function overScreen() {
@@ -558,8 +777,20 @@ function overScreen() {
     s.winner.seized && h('p', {}, `The industry was seized, so the game ends here. ${s.players[win].name} was ahead and wins.`),
     h('p', {}, win === null ? `Neither company reached ${money(s.goal)}.` : `Net worth: ${money(g.netWorth(s.players[win]))} after ${plural(s.turn, 'turn')}.`),
     h('table', { class: 'sheet' }, h('tbody', {}, order.map((p) => row(h('span', { class: 'who' }, badge(p), s.players[p].name), money(g.netWorth(s.players[p])))))),
-    button('New game', setup, true),
+    !net ? button('New game', () => setup(), true)
+      : net.session.isHost ? button('Play again with everyone', () => net.session.again(), true)
+        : h('p', { class: 'note' }, 'Stay here if you want to play again. The host can open a new game for everyone.'),
     s.history.length > 1 && h('div', {}, h('h3', {}, 'Net worth by turn'), netWorthChart(s.history, s.players.map((p) => p.name)))];
 }
 
-setup();
+/** A reload goes back to the online game this tab was in, and an invitation link to the page for joining. */
+function begin() {
+  const seat = recall('sessionStorage', SEAT), code = window.location.hash.startsWith('#join=') ? cleanCode(window.location.hash) : null;
+  if (seat?.code && (!code || code === seat.code)) return join(seat);
+  const saved = seat?.host && !code ? recall('localStorage', HOSTED) : null;
+  if (saved?.room) return host({ saved });
+  return setup('', code);
+}
+
+window.addEventListener('hashchange', () => { if (!net && !s) begin(); });
+begin();

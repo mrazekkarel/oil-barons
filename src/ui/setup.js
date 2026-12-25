@@ -6,6 +6,8 @@ import { COLORS } from './board.js';
 import { h, shortMoney } from './dom.js';
 import { showHelp } from './help.js';
 import { showMapEditor } from './map-editor.js';
+import { cleanCode } from '../online/net.js';
+import { cleanName } from '../online/room.js';
 
 const LAST = 'oil-game-setup';
 const STYLES = [
@@ -13,6 +15,11 @@ const STYLES = [
   ['reality', 'Reality', 'Pools of oil are hidden under the map before you start. Find them.'],
   ['custom', 'Custom', 'Change what each kind of land costs, hides and pays.'],
   ['gamble', 'Gamble', 'The computer sets everything at random and tells nobody.'],
+];
+const PLACES = [
+  ['here', 'On this screen', 'Everyone takes turns at one computer.'],
+  ['online', 'Start an online game', 'Everyone plays on their own computer. You get a code to share.'],
+  ['join', 'Join an online game', 'Type in the code you got from a friend.'],
 ];
 const MODES = [
   ['timed', 'Set number of turns', 'Highest net worth at the end wins.'],
@@ -26,7 +33,7 @@ const COLUMNS = [['oil', 'Oil'], ['drill', 'Cost'], ['life', 'Life'], ['payoff',
 const usual = (style) => ({ cities: style === 'reality', swap: style !== 'reality', tax: style === 'reality' ? 5 : 0 });
 const table = () => customFactors().map((f) => f && { oil: f.oil, drill: f.drill, life: f.life, payoff: f.payoff });
 const fresh = () => ({
-  names: ['', ''], cash: [], mode: 'timed', style: 'classic', turns: 15, goal: 25e6, skill: 3, quick: false, secret: false, turnRange: 1,
+  where: 'here', me: '', names: ['', ''], cash: [], mode: 'timed', style: 'classic', turns: 15, goal: 25e6, skill: 3, quick: false, secret: false, turnRange: 1,
   ...usual('classic'), land: 8, parcels: 4, accuracy: '', cashKind: 'usual', interest: 10, president: '',
   rivals: Array.from({ length: 5 }, () => ({ name: '', style: '' })),
   pools: false, richness: 5, terrain: 'normal', model: 1, oil: 'normal', cost: 'normal', life: 'normal', payoff: 'normal', factors: table(), map: null,
@@ -36,10 +43,11 @@ function lastSetup() {
   try { return { ...fresh(), ...JSON.parse(localStorage.getItem(LAST)) }; } catch { return fresh(); }
 }
 
-/** Turns what the form holds into options for newGame. */
+/** Turns what the form holds into options for newGame. Online, the names come later. */
 function toOptions(v) {
-  const names = (v.mode === 'solo' ? v.names.slice(0, 2) : v.names).map((n, i) => n.trim() || `Company ${i + 1}`);
+  const names = v.where === 'online' ? [] : (v.mode === 'solo' ? v.names.slice(0, 2) : v.names).map((n, i) => n.trim() || `Company ${i + 1}`);
   const timed = v.mode === 'timed', free = v.style !== 'gamble';
+  const cashKind = v.where === 'online' && v.cashKind === 'own' ? 'usual' : v.cashKind; // nobody knows yet who will come
   return {
     names, mode: v.mode, style: v.style, quick: v.quick, skill: v.skill,
     turns: v.mode === 'goal' ? undefined : v.turns, goal: v.mode === 'goal' ? v.goal : undefined,
@@ -49,21 +57,47 @@ function toOptions(v) {
       citiesOpen: v.cities, swap: v.swap, land: v.land, tax: v.tax / 100, interest: v.interest / 100,
       accuracy: v.accuracy === '' ? undefined : v.accuracy === 'random' ? 'random' : Number(v.accuracy),
     }),
-    cash: timed && free ? { kind: v.cashKind, amounts: names.map((_, i) => v.cash[i] ?? START_CASH) } : undefined,
+    cash: timed && free ? { kind: cashKind, amounts: names.map((_, i) => v.cash[i] ?? START_CASH) } : undefined,
     custom: v.style === 'custom' ? { pools: v.pools, richness: v.richness, terrain: v.terrain, model: v.model, factors: v.factors, oil: v.oil, cost: v.cost, life: v.life, payoff: v.payoff } : undefined,
   };
 }
 
-export function showSetup(root, { saved, onStart, onResume, openMore = false, draft = null }) {
+/** One line about the game, for players who join it. */
+function summarize(v) {
+  const end = v.mode === 'goal' ? (v.secret ? 'Race to a secret goal' : `Race to ${GOALS.find(([k]) => k === v.goal)[1]}`)
+    : v.secret ? `${TURN_RANGES[v.turnRange].join(' to ')} turns, and the last one is secret` : `${v.turns} turns`;
+  return `${STYLES.find(([k]) => k === v.style)[1]} game. ${end}.${v.quick ? ' Quick game.' : ''}`;
+}
+
+/**
+ * The first page. "saved" is a game on this screen to go on with. "online" is a list of
+ * { text, label, go } for online games that this browser was in. "invite" is a code from a link.
+ */
+export function showSetup(root, page) {
+  const { saved, online = [], invite = null, notice = '', onStart, onResume, onHost, onJoin, openMore = false, draft = null } = page;
   const v = draft ?? lastSetup();
+  let code = invite ?? '';
+  if (invite) v.where = 'join';
+  else if (!draft && v.where === 'join') v.where = 'here';
+  if (v.where === 'online' && v.mode === 'solo') v.mode = 'timed';
   let more = openMore;
   const error = h('p', { class: 'bad wide', role: 'alert' });
   const form = h('form', {
     onsubmit: (e) => {
       e.preventDefault();
+      const remember = () => { try { localStorage.setItem(LAST, JSON.stringify(v)); } catch { /* The game works without it. */ } };
+      if (v.where !== 'here') {
+        v.me = cleanName(v.me);
+        if (!v.me) { error.textContent = 'Give your company a name.'; return; }
+        if (v.where === 'join' && code.length !== 6) { error.textContent = 'A game code has 6 letters.'; return; }
+        remember();
+        if (v.where === 'join') onJoin(code, v.me);
+        else onHost(toOptions(v), v.me, summarize(v));
+        return;
+      }
       const options = toOptions(v);
       if (new Set(options.names.map((n) => n.toLowerCase())).size < options.names.length) { error.textContent = 'Give each company a different name.'; return; }
-      try { localStorage.setItem(LAST, JSON.stringify(v)); } catch { /* The game works without it. */ }
+      remember();
       onStart(options);
     },
   });
@@ -79,6 +113,22 @@ export function showSetup(root, { saved, onStart, onResume, openMore = false, dr
     h('input', { type: 'radio', name: key, checked: value === v[key], 'data-key': `${key}-${value}`, onchange: () => { v[key] = value; after?.(value); draw(`${key}-${value}`); } }),
     h('span', {}, label, h('small', {}, hint))));
 
+  function place() {
+    return h('fieldset', { class: 'wide' }, h('legend', {}, 'Where to play'), h('div', { class: 'places' }, radios('where', PLACES, () => { if (v.where === 'online' && v.mode === 'solo') v.mode = 'timed'; })));
+  }
+
+  function myCompany() {
+    return h('fieldset', {}, h('legend', {}, 'Your company'),
+      field('Company name', h('input', { type: 'text', maxlength: 20, value: v.me, autocomplete: 'off', 'data-key': 'me', oninput: (e) => { v.me = e.target.value; } }), 'The other players will see this.'),
+      v.where === 'online' && h('p', { class: 'muted' }, 'For 2 to 8 players. The others pick their own names when they join.'));
+  }
+
+  function codeField() {
+    return h('fieldset', {}, h('legend', {}, 'Which game'),
+      field('Game code', h('input', { type: 'text', class: 'codebox', value: code, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'data-key': 'code',
+        oninput: (e) => { code = cleanCode(e.target.value); if (e.target.value.length > 6) e.target.value = code; } }), '6 letters. You can also paste the link.'));
+  }
+
   function companies() {
     const solo = v.mode === 'solo', own = v.mode === 'timed' && v.style !== 'gamble' && v.cashKind === 'own';
     const names = solo ? v.names.slice(0, 2) : v.names;
@@ -93,7 +143,7 @@ export function showSetup(root, { saved, onStart, onResume, openMore = false, dr
 
   function winning() {
     const secretTurns = v.mode === 'timed' && v.secret;
-    return h('fieldset', {}, h('legend', {}, 'How to win'), radios('mode', MODES),
+    return h('fieldset', {}, h('legend', {}, 'How to win'), radios('mode', v.where === 'online' ? MODES.filter(([mode]) => mode !== 'solo') : MODES),
       v.mode === 'goal' && select('Net worth to reach', 'goal', GOALS),
       v.mode === 'solo' && [number('Turns', 'turns', 6, 300), number('Difficulty, 1 to 9', 'skill', 1, 9)],
       v.mode === 'timed' && (secretTurns ? select('Length of the game', 'turnRange', TURN_RANGES.map(([a, b], i) => [i, `${a} to ${b} turns`])) : number('Turns', 'turns', 5, 300)),
@@ -131,11 +181,11 @@ export function showSetup(root, { saved, onStart, onResume, openMore = false, dr
           free && number('Land for sale, 1 to 40', 'land', 1, 40, '8 is normal. Higher numbers bring more auctions.'),
           number('Parcels each company starts with', 'parcels', 1, 12),
           h('div', { class: 'field' }, h('span', {}, 'Map'), h('div', { class: 'row' },
-            h('button', { type: 'button', class: 'btn', onclick: () => showMapEditor(root, { map: v.map, onDone: (map) => { v.map = map; showSetup(root, { saved, onStart, onResume, openMore: true, draft: v }); } }) }, v.map ? 'Change my map' : 'Draw my own map'),
+            h('button', { type: 'button', class: 'btn', onclick: () => showMapEditor(root, { map: v.map, onDone: (map) => { v.map = map; showSetup(root, { ...page, notice: '', openMore: true, draft: v }); } }) }, v.map ? 'Change my map' : 'Draw my own map'),
             v.map && h('button', { type: 'button', class: 'btn', onclick: () => { v.map = null; draw(); } }, 'Use a new random map')), h('small', {}, v.map ? 'Your own map will be used.' : 'A new map is made for every game.'))),
         h('div', {},
           h('h3', {}, 'Money and surveys'),
-          free && v.mode === 'timed' && select('Starting cash', 'cashKind', [['usual', `${shortMoney(START_CASH)} each`], ['own', 'I\'ll set it for each company'], ['random', 'Random, the same for all'], ['uneven', 'Random, different for each']], true),
+          free && v.mode === 'timed' && select('Starting cash', 'cashKind', [['usual', `${shortMoney(START_CASH)} each`], ...(v.where === 'online' ? [] : [['own', 'I\'ll set it for each company']]), ['random', 'Random, the same for all'], ['uneven', 'Random, different for each']], true),
           free && number('Interest on debt, in %', 'interest', 5, 35),
           free && number('Tax on royalties, in %', 'tax', 0, 45),
           free && select('Survey error', 'accuracy', [['', 'Normal for this game'], ...[5, 10, 15, 20, 25, 30, 35, 40, 45].map((n) => [String(n), `Up to ${n} points off`]), ['random', 'Unknown']]),
@@ -145,7 +195,7 @@ export function showSetup(root, { saved, onStart, onResume, openMore = false, dr
           v.rivals.map((r, i) => h('div', { class: 'rival' },
             h('input', { type: 'text', maxlength: 24, value: r.name, placeholder: `Rival ${i + 1}`, 'aria-label': `Name of rival ${i + 1}`, autocomplete: 'off', oninput: (e) => { r.name = e.target.value; } }),
             choose(r.style, BID_STYLES, (value) => { r.style = value; }, { 'aria-label': `How keenly rival ${i + 1} bids` }))))),
-      h('button', { type: 'button', class: 'btn', onclick: () => { const { names } = v; Object.assign(v, fresh(), { names }); draw(); } }, 'Reset everything but the names'));
+      h('button', { type: 'button', class: 'btn', onclick: () => { const { names, me, where } = v; Object.assign(v, fresh(), { names, me, where }); draw(); } }, 'Reset everything but the names'));
     // A closed panel would hide a wrong number, and the browser could not point to it.
     panel.addEventListener('invalid', () => { panel.open = true; }, true);
     return panel;
@@ -153,21 +203,31 @@ export function showSetup(root, { saved, onStart, onResume, openMore = false, dr
 
   function draw(focus) {
     error.textContent = '';
+    if (v.where === 'join') {
+      form.replaceChildren(place(), codeField(), myCompany(), error, h('button', { class: 'btn main wide' }, 'Join game'));
+      if (focus) form.querySelector(`[data-key="${focus}"]`)?.focus();
+      return;
+    }
     form.replaceChildren(...[
-      companies(),
+      place(),
+      v.where === 'online' ? myCompany() : companies(),
       winning(),
       h('fieldset', { class: 'wide' }, h('legend', {}, 'Kind of game'), h('div', { class: 'styles' }, radios('style', STYLES, (style) => Object.assign(v, usual(style)))),
         check('quick', 'Quick game', 'No news, fewer auctions, and wells never run dry.')),
       v.style === 'custom' && customLand(),
       options(),
       error,
-      h('button', { class: 'btn main wide' }, 'Start game')].filter(Boolean));
+      h('button', { class: 'btn main wide' }, v.where === 'online' ? 'Open the game to players' : 'Start game')].filter(Boolean));
     if (focus) form.querySelector(`[data-key="${focus}"]`)?.focus();
   }
 
   draw();
+  const waiting = (text, label, go) => h('div', { class: 'resume' }, h('p', {}, text), h('button', { type: 'button', class: 'btn', onclick: go }, label));
   root.replaceChildren(h('main', { class: 'setup' },
-    saved && h('div', { class: 'resume' }, h('p', {}, `Saved game: turn ${saved.turn}, ${saved.players.map((p) => p.name).join(', ')}. Starting a new game replaces it.`), h('button', { type: 'button', class: 'btn', onclick: onResume }, 'Resume')) || '',
-    h('header', {}, h('h1', {}, GAME_TITLE), h('p', {}, 'Buy land, test the ground and drill for oil. For 1 to 8 players around one screen.'), h('button', { type: 'button', class: 'btn', onclick: showHelp }, 'How to play')),
+    notice && h('p', { class: 'resume trouble', role: 'alert' }, notice),
+    online.map((game) => waiting(game.text, game.label, game.go)),
+    saved && waiting(`Saved game: turn ${saved.turn}, ${saved.players.map((p) => p.name).join(', ')}. Starting a new game on this screen replaces it.`, 'Resume', onResume),
+    h('header', {}, h('h1', {}, GAME_TITLE), h('p', {}, 'Buy land, test the ground and drill for oil. For 1 to 8 players, around one screen or online.'), h('button', { type: 'button', class: 'btn', onclick: showHelp }, 'How to play')),
     form));
+  if (invite) form.querySelector('[data-key="me"]').focus();
 }
