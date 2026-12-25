@@ -42,7 +42,6 @@ button, input, select { font: inherit; color: inherit; }
 .setup form { background: var(--card); padding: 28px 32px 32px; border-radius: 0 0 10px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px 40px; }
 .setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .setup legend { font: 700 20px var(--sign); padding: 0; margin-bottom: 12px; }
-.setup .tall { grid-row: span 2; }
 .setup .wide { grid-column: 1 / -1; }
 .names { display: grid; gap: 8px; }
 .names div { display: flex; gap: 8px; align-items: center; }
@@ -58,6 +57,42 @@ input[type=text], input[type=number], select { min-height: 44px; padding: 8px 10
 .field { display: block; margin-top: 12px; }
 .field > span { display: block; font-weight: 600; margin-bottom: 4px; }
 .resume { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 16px; padding: 14px 18px; background: var(--card); border-left: 6px solid var(--gold); border-radius: 6px; }
+
+.field small { display: block; color: var(--soft); font-size: 13px; }
+.styles { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; margin-bottom: 8px; }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 20px 32px; }
+.pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; align-content: start; }
+.more, .custom { border-top: 1px solid var(--line) !important; padding-top: 18px !important; }
+.more summary { font: 700 20px var(--sign); min-height: 32px; }
+.more > .columns { margin: 14px 0 20px; }
+.names .cash { flex: 0 1 130px; }
+.rival { display: flex; gap: 8px; margin-top: 8px; }
+.rival input { flex: 1; min-width: 0; }
+.rival select { width: 122px; flex: none; }
+.scroll { overflow-x: auto; margin-top: 16px; }
+.scroll .btn { margin-top: 12px; }
+.setup .factors { border-collapse: collapse; width: 100%; }
+.setup .factors th { text-align: left; padding: 3px 12px 3px 0; }
+.setup .factors small { display: block; font-weight: 400; color: var(--soft); }
+.setup .factors td { padding: 3px 12px 3px 0; }
+.setup .factors input { min-height: 36px; }
+.sheet.factors { font-size: 13px; margin-top: 8px; }
+.sheet.factors td { text-align: right; font-variant-numeric: tabular-nums; }
+.sheet.factors th { padding: 3px 0; }
+.sheet.factors td { padding: 3px 0; }
+.sheet.factors thead th:not(:first-child) { text-align: right; }
+.stack { display: grid; gap: 12px; }
+.stack .field { margin: 0; }
+
+/* Map editor */
+.editor { height: 100dvh; display: grid; grid-template: "board panel" minmax(0, 1fr) / minmax(0, 1fr) 372px; }
+.editor h1 { font-size: 28px; }
+.paint canvas { touch-action: none; cursor: crosshair; }
+.swatches { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.swatches legend { font: 700 18px var(--sign); padding: 0; }
+.swatches label { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
+.swatches input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+.swatches i { width: 20px; height: 20px; border-radius: 3px; border: 1px solid rgba(23,35,59,.25); }
 
 /* Game */
 .game { height: 100dvh; display: grid; grid-template: "bar bar" auto "board panel" minmax(0, 1fr) "strip strip" auto / minmax(0, 1fr) 372px; }
@@ -135,5 +170,8 @@ details > summary { cursor: pointer; font-weight: 600; }
   .setup { padding: 0 0 40px; }
   .setup header, .setup form { border-radius: 0; padding: 24px 16px; }
   .setup form { grid-template-columns: minmax(0, 1fr); }
-  .setup .tall { grid-row: auto; }
+  .setup .factors th, .setup .factors td { padding-right: 5px; }
+  .setup .factors input { padding: 6px 4px; }
+  .styles, .columns, .pairs { grid-template-columns: minmax(0, 1fr); }
+  .editor { height: auto; grid-template: "board" auto "panel" auto / minmax(0, 1fr); }
 }

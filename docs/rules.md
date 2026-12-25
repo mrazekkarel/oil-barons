@@ -48,7 +48,7 @@ Oil = base chance factor. Life = how durable wells are, out of 1000. Payoff is i
 | 12 | Arctic ocean | 31 | 975 | 2000 | 32 | 133 |
 | 13 | City | 20 | 750 | 4500 | 40 | 150 |
 
-Easy land is cheap to drill and likely to have oil, but pays little. Hard land is the reverse. Cities are closed to surveying and drilling at the start of a Classic game.
+Easy land is cheap to drill and likely to have oil, but pays little. Hard land is the reverse. In Classic, a city's oil factor is random (0 to 100) for each site instead of the 20 shown. Cities are closed to surveying and drilling at the start of a Classic game.
 
 ## Land
 
@@ -217,8 +217,27 @@ One event per turn. There is always a 0.8% chance of wealth redistribution first
   - Drill factors: 5, 5, 8, 10, 12, 5, 17, 25, 35, 40, 150, 160, 125.
   - On oil, surveys read 41% to 91%. Off oil they read under 5%, or higher near a pool. 1.1% of surveys are pure noise. **Decision:** the original adds 70 points for each diagonal oil square but only 10 for each side-by-side one, which looks like a typo for 7. The remake uses 7.
 - **Quick:** either mode without news events or dry wells. After the first turn, 60% of turns skip the auction.
-- **Custom:** set each terrain's factors, shuffle or equalize the terrain order, let the computer pick everything in secret, or draw your own map.
-- **Options for any mode:** land supply, rival names and aggression, starting parcels (1 to 12) and cash, survey accuracy, secret goal or length, cities open, starting tax and interest.
+- **Custom:** starts from the Classic numbers, except cities: oil 99, survey 65, drill 185, and they pay royalties like any other land.
+  - Choose hidden pools or Classic odds. With hidden pools, a richness from 1 to 9 sets how much oil there is.
+  - Terrain can be as in Classic, shuffled in secret, all the same, or set one by one: oil 1 to 99, cost 2 to 255, life 11 to 996, payoff 16 to 8192. The survey factor is half the cost, plus 1.
+  - Finding oil: each terrain's factor up or down by as much as 39 (kept between 9 and 99). Costs: about half or double. Life: up or down by as much as 199, the same for every terrain. Payoff: half or double.
+- **Gamble:** the computer picks every factor, the starting cash (up to $10 million), tax and interest (0 to 74%), survey error, land supply and whether cities are open, and shows none of the terrain numbers.
+- **Options for any mode:**
+  - Land for sale, 1 to 40 (8 is normal), called L here. No auction on 21% − L/2 % of turns, another auction L% of the time, and with hidden pools a further L + 10%.
+  - Whether players may ask for a different parcel (yes in Classic, no in Reality).
+  - Rival names, and how low their reluctance is: 0.075, 0.22, 0.33, 0.5, 0.67, 0.75 or random.
+  - Starting parcels (1 to 12), first President, cities open, tax (0 to 45%), interest (5 to 35%), survey error (5 to 45 points, or unknown).
+  - Starting cash: usual, set per company, or random up to $25 million, the same or different for each. Only in games with a set number of turns.
+  - Secret goal (75% to 125% of the one chosen) or a secret last turn, from a chosen range.
+  - A hand-drawn map.
+
+**Decisions for these modes**
+- **Ordering terrain by hand** isn't separate. Setting each terrain one by one does the same and more.
+- **Richness** has no effect in the original because of a slip in its code. Here it works: about 50 to 150 squares of path per level.
+- **Pools at sea or under ice** can be at any depth, but never above the sea floor.
+- **Gamble with a goal:** starting cash is at most half the goal, so nobody can win on the first turn.
+- **Extra "you hit…" items** typed in by players are left out.
+- **Private deals** can be made before or after the auction, but not during bidding or for the parcel on offer.
 - Games can be saved and resumed.
 
 ## Our own additions

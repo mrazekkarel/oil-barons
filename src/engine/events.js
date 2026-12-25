@@ -26,7 +26,7 @@ export const MARKS = {
 export function newNewsState(s) {
   return {
     news: null, newsQueue: [],
-    payoff: TERRAIN.map((t) => t?.payoff ?? 0), barrel: 25,
+    payoff: s.factors.map((f) => f?.payoff ?? 0), barrel: 25,
     surveyExtra: 0, drillExtra: 0,
     banned: null, parks: {}, embargo: false, embargoNext: false, skipDrilling: false,
     skip: s.players.map(() => false), records: s.players.map(() => null), underInvestigation: null,

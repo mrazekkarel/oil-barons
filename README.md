@@ -19,9 +19,12 @@ Then open http://localhost:8080. The game saves itself in your browser after eve
 - Surveys, drilling, dry holes and gushers
 - Royalties, debt and interest, and wells that run dry
 - A newspaper at the end of every turn: Congress, oil prices, disasters, blowouts, lawsuits, dilemmas and lucky breaks
+- Private land deals between players
+- Four kinds of game: Classic, Reality (oil pools hidden under the map), Custom and Gamble
+- Options for cash, taxes, rivals, surveys, secret goals and a map you draw yourself
 - Three ways to win: most money after a set number of turns, a race to a goal, or solo
 
-Not in yet: private land deals, Reality and Custom modes, sound. Online play is planned for version 2.
+Not in yet: sound. Online play is planned for version 2.
 
 ## Development
 

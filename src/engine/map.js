@@ -38,7 +38,7 @@ function noise(state, cell) {
 /** Value below which the given share of the list falls. */
 const quantile = (list, share) => [...list].sort((a, b) => a - b)[Math.floor(share * (list.length - 1))];
 
-function terrain(state) {
+function drawTerrain(state) {
   const height = noise(state, 12), wet = noise(state, 10), wobble = noise(state, 8), ponds = noise(state, 4);
   const land = height.map((v, i) => {
     const [x, y] = xy(i);
@@ -104,10 +104,11 @@ function parcels(state) {
   return owner;
 }
 
-export function makeMap(state) {
-  let map;
-  for (let tries = 0; tries < 200; tries++) {
-    map = terrain(state);
+/** A whole map. Players can bring their own terrain, one number per square. */
+export function makeMap(state, own = null) {
+  let map = own;
+  for (let tries = 0; !own && tries < 200; tries++) {
+    map = drawTerrain(state);
     const count = new Array(14).fill(0);
     map.forEach((t) => count[t]++);
     if (count.slice(1).every((n) => n >= 15)) break;

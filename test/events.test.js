@@ -87,7 +87,7 @@ test('surcharges and oil prices change what things cost and pay', () => {
 
 test('games saved by the first version still load', () => {
   const s = game();
-  for (const key of ['news', 'newsQueue', 'payoff', 'barrel', 'surveyExtra', 'drillExtra', 'banned', 'parks', 'embargo', 'embargoNext', 'skipDrilling', 'skip', 'records', 'underInvestigation', 'president', 'missed']) delete s[key];
+  for (const key of ['news', 'newsQueue', 'payoff', 'barrel', 'surveyExtra', 'drillExtra', 'banned', 'parks', 'embargo', 'embargoNext', 'skipDrilling', 'skip', 'records', 'underInvestigation', 'president', 'missed', 'style', 'factors', 'pools', 'swap', 'land', 'secret', 'surveyError', 'accuracyKnown', 'factorsKnown']) delete s[key];
   s.version = 1;
   const old = g.upgrade(JSON.parse(JSON.stringify(s)));
   for (let k = 0; k < 3; k++) playTurn(old);

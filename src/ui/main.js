@@ -120,11 +120,18 @@ function hover(i) {
 
 function clickable(i) {
   if (s.phase === 'field') return !s.drill && !g.blocked(s, i);
+  if (view.deal) return s.owners[s.parcel[i]] === view.deal.from;
   if (s.phase === 'news') return s.news.pick !== null && n.canSeep(s, s.news.player, i);
   return s.phase === 'dry' && s.dryQueue.length > 0 && g.dryChoices(s, s.dryQueue[0]).includes(i);
 }
 
 function choose(i) {
+  if (view.deal) {
+    if (!clickable(i)) return;
+    view.deal.parcel = s.parcel[i];
+    render();
+    return;
+  }
   if (s.phase === 'field' && !s.drill) {
     view.select = i;
     if (!g.blocked(s, i)) g.siteSheet(s, i);
@@ -160,8 +167,8 @@ function drawStrip() {
 function render() {
   clearTimeout(timer);
   save();
-  ui.turn.textContent = s.turnLimit ? `Turn ${s.turn} of ${s.turnLimit}` : `Turn ${s.turn}`;
-  ui.target.textContent = s.goal ? `Goal ${shortMoney(s.goal)}` : 'Highest net worth wins';
+  ui.turn.textContent = s.turnLimit && !s.secret ? `Turn ${s.turn} of ${s.turnLimit}` : `Turn ${s.turn}`;
+  ui.target.textContent = s.secret && s.phase !== 'over' ? (s.goal ? 'Secret goal' : 'Secret last turn') : s.goal ? `Goal ${shortMoney(s.goal)}` : 'Highest net worth wins';
   ui.oil.textContent = `Oil ${money(s.barrel)} a barrel`;
   if (!view.fresh) drawStrip(); // while the drill runs, the cash would give the result away
 
@@ -171,11 +178,12 @@ function render() {
   b.marked = s.phase === 'dry' && s.dryQueue.length ? g.dryChoices(s, s.dryQueue[0]) : null;
   if (s.phase === 'news' && s.news.pick) b.marked = s.sites.map((_, i) => i).filter((i) => n.canSeep(s, s.news.player, i));
   b.glow = s.phase === 'news' ? s.news.squares : null;
+  if (view.deal) Object.assign(b, { focus: view.deal.parcel, marked: null });
   b.draw(s);
 
   const screens = { auction: auctionScreen, field: fieldScreen, report: reportScreen, dry: dryScreen, news: newsScreen, over: overScreen };
   ui.panel.classList.toggle('paper', s.phase === 'news');
-  show(screens[s.phase]());
+  show(view.deal ? dealScreen() : screens[s.phase]());
 }
 
 function show(parts) {
@@ -191,7 +199,7 @@ const then = (action) => () => { action(); render(); };
 function auctionScreen() {
   const a = s.auction;
   if (a.stage === 'none') {
-    return [h('h2', {}, 'No land for sale'), h('p', {}, 'Nothing is up for auction this turn.'), button('Go to drilling', then(() => g.leaveAuction(s)), true)];
+    return [h('h2', {}, 'No land for sale'), h('p', {}, 'Nothing is up for auction this turn.'), button('Go to drilling', then(() => g.leaveAuction(s)), true), dealButton()];
   }
   if (a.stage === 'offer') {
     return [h('h2', {}, 'Land auction'), ...parcelInfo(a),
@@ -199,15 +207,15 @@ function auctionScreen() {
         ? [who(a.seller), h('p', {}, `This land belongs to ${s.players[a.seller].name}. Do you want to sell it?`),
           h('div', { class: 'row' }, button('Sell it', then(() => g.openAuction(s)), true), button('Keep it', then(() => g.offerParcel(s))))]
         : button('Start the bidding', then(() => g.openAuction(s)), true),
-      h('div', { class: 'row' }, a.seller === null && button('Offer a different one', then(() => g.offerParcel(s))),
-        button('Skip the auction', then(() => g.leaveAuction(s))))];
+      h('div', { class: 'row' }, a.seller === null && s.swap && button('Offer a different one', then(() => g.offerParcel(s))),
+        button('Skip the auction', then(() => g.leaveAuction(s)))), dealButton()];
   }
   if (a.stage === 'sold') {
     const sold = a.bidder !== null;
     say(sold ? `Sold to ${g.bidderName(s, a.bidder)} for ${money(a.price)}` : 'Not sold');
     return [h('h2', {}, sold ? 'Sold!' : 'No bids'),
       sold ? [who(a.bidder), h('p', { class: 'big' }, money(a.price))] : h('p', {}, 'Nobody wanted this one.'),
-      button('Go to drilling', then(() => g.leaveAuction(s)), true)];
+      button('Go to drilling', then(() => g.leaveAuction(s)), true), dealButton()];
   }
   return bidding();
 }
@@ -219,7 +227,7 @@ function parcelInfo(a) {
   const near = wells.beside + wells.diagonal + wells.second + wells.third;
   return [h('p', {}, `${plural(squares.length, 'square')} around ${place(a.square)}: `,
     [...count].sort((x, y) => y[1] - x[1]).map(([t, n]) => `${n} ${TERRAIN[t].name.toLowerCase()}`).join(', '), '.'),
-  near > 0 && h('p', { class: 'note' }, `${plural(near, 'active well')} close by, which makes oil more likely.`)];
+  near > 0 && h('p', { class: 'note' }, nearNote(near))];
 }
 
 function bidding() {
@@ -282,6 +290,50 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// ------------------------------------------------------------- land deals
+
+const landOf = (p) => s.owners.flatMap((owner, parcel) => (owner === p ? [parcel] : []));
+
+function dealButton() {
+  const sellers = s.players.map((_, p) => p).filter((p) => landOf(p).length);
+  if (!g.dealsOpen(s) || !sellers.length) return null;
+  return button('Sell land to each other', then(() => { view.deal = { from: sellers[0], to: sellers[0] ? 0 : 1, parcel: null, price: '' }; }));
+}
+
+function dealScreen() {
+  const d = view.deal, mine = landOf(d.from), error = h('p', { class: 'bad', role: 'alert' });
+  if (!mine.includes(d.parcel)) [d.parcel] = mine;
+  ui.board.focus = d.parcel;
+  ui.board.draw(s);
+  const options = (list, chosen, name) => list.map((v) => h('option', { value: v, selected: v === chosen }, name(v)));
+  const everyone = s.players.map((_, p) => p);
+  const pickOne = (label, list, key, name) => h('label', { class: 'field' }, h('span', {}, label),
+    h('select', { onchange: (e) => { d[key] = list[e.target.selectedIndex]; if (key === 'from' && d.to === d.from) d.to = d.from ? 0 : 1; render(); } }, options(list, d[key], name)));
+  const price = h('input', { type: 'text', inputmode: 'numeric', value: d.price, autocomplete: 'off', oninput: (e) => { d.price = e.target.value; } });
+  const around = (parcel) => { const squares = g.parcelSquares(s, parcel); return `${plural(squares.length, 'square')} at ${place(squares[0])}`; };
+  const wells = g.parcelSquares(s, d.parcel).filter((i) => s.sites[i].status === 'well').length;
+  return [h('h2', {}, 'Private land deal'),
+    h('form', {
+      class: 'stack',
+      onsubmit: (e) => {
+        e.preventDefault();
+        const amount = Number(d.price.replace(/[\s,$]/g, '') || NaN), { from, to } = d;
+        const problem = g.sellLand(s, from, to, d.parcel, amount);
+        if (problem) { error.textContent = problem; return; }
+        view.deal = null;
+        say(`${s.players[to].name} bought land from ${s.players[from].name} for ${money(amount)}`);
+        render();
+      },
+    },
+    pickOne('Seller', everyone.filter((p) => landOf(p).length), 'from', (p) => s.players[p].name),
+    pickOne('Land, or choose it on the map', mine, 'parcel', around),
+    wells > 0 && h('p', { class: 'note' }, 'Wells on this land stay with the company that drilled them.'),
+    pickOne('Buyer', everyone.filter((p) => p !== d.from), 'to', (p) => s.players[p].name),
+    h('p', {}, `${s.players[d.to].name} has ${money(s.players[d.to].cash)}. You can't go into debt for a private deal.`),
+    h('label', { class: 'field' }, h('span', {}, 'Agreed price, in dollars'), price), error,
+    h('div', { class: 'row' }, h('button', { class: 'btn main' }, 'Make the deal'), button('Cancel', then(() => { view.deal = null; }))))];
+}
+
 // --------------------------------------------------------------- drilling
 
 const endGo = then(() => { view = { select: null }; g.endGo(s); });
@@ -320,15 +372,15 @@ function fieldScreen() {
   update();
   return [...head,
     h('div', {}, h('h2', {}, name), h('p', { class: 'muted' }, `Square ${place(i)}`)),
-    site.status === 'surveyed' && h('div', {}, h('p', { class: 'muted' }, 'Survey says'), h('p', { class: 'big' }, `${site.survey}%`), h('p', {}, 'chance of oil, give or take 15 points')),
-    near > 0 && h('p', { class: 'note' }, `${plural(near, 'active well')} close by, which makes oil more likely.`),
+    site.status === 'surveyed' && h('div', {}, h('p', { class: 'muted' }, 'Survey says'), h('p', { class: 'big' }, `${site.survey}%`), h('p', {}, surveyNote())),
+    near > 0 && h('p', { class: 'note' }, nearNote(near)),
     h('table', { class: 'sheet' }, h('tbody', {},
       site.status === 'new' && row('Survey', money(surveyCost)),
       row('Rig and crew', money(rigCost)),
       row('Each foot drilled', money(sheet.perFoot)),
       sheet.seaFloor > 0 && row('Sea floor at', feet(sheet.seaFloor)),
       row('Deepest allowed', feet(sheet.maxDepth)))),
-    s.terrain[i] === ICE && h('p', { class: 'note' }, 'Under the ice, oil is always deeper than 19,000 ft.'),
+    s.terrain[i] === ICE && !s.pools && h('p', { class: 'note' }, 'Under the ice, oil is always deeper than 19,000 ft.'),
     s.terrain[i] === CITY && h('p', { class: 'note warn' }, 'Clearing a city block adds up to $1 million, and protests can stop the job with no refund.'),
     h('div', {}, h('p', {}, 'Drill to ', label), depth),
     h('table', { class: 'sheet' }, h('tbody', {}, row('Cost to drill', cost, 'total'))),
@@ -377,6 +429,27 @@ function drillScreen() {
     h('div', { class: 'row' }, button('Drill deeper', then(() => { g.drillDeeper(s, Number(depth.value)); view.fresh = true; }), true), button('Give up', then(() => g.stopDrill(s))))];
 }
 
+const nearNote = (near) => (s.pools ? `${plural(near, 'active well')} close by. A pool may reach this far.` : `${plural(near, 'active well')} close by, which makes oil more likely.`);
+
+function surveyNote() {
+  if (!s.accuracyKnown) return 'chance of oil, but nobody knows how far off surveys can be';
+  return s.pools ? 'chance of oil. High readings are good signs, but surveys can be wrong.' : `chance of oil, give or take ${Math.round(s.surveyError * 100)} points`;
+}
+
+/** What players may know about the land in this game. */
+function landNote() {
+  if (!s.factorsKnown) return 'Nobody knows which land is good in this game. You have to find out.';
+  if (s.pools) return 'The oil lies in long pools that were there before the game began, and never move. Every kind of land pays about the same, but costs differ.';
+  if (s.style === 'custom') return 'This game uses its own settings for each kind of land:';
+  return 'Warm, easy land is cheap to drill and often has oil, but pays little. Sea, swamp and cities cost more and pay more. Oil is likelier next to other wells.';
+}
+
+function factorTable() {
+  if (s.style !== 'custom' || !s.factorsKnown || s.pools) return null;
+  return h('table', { class: 'sheet factors' }, h('thead', {}, h('tr', {}, ['Terrain', 'Oil', 'Cost', 'Life', 'Pay'].map((t) => h('th', {}, t)))),
+    h('tbody', {}, s.factors.map((f, t) => f && h('tr', {}, h('th', { scope: 'row' }, TERRAIN[t].name), [f.oil, f.drill, f.life, s.payoff[t]].map((v) => h('td', {}, v))))));
+}
+
 /** Tells the table who the news made miss this turn. */
 const missedNote = () => s.missed.length > 0 && h('p', { class: 'note' }, `${s.missed.map((p) => s.players[p].name).join(', ')} had to miss a go.`);
 
@@ -398,7 +471,7 @@ function conditions() {
 function legend() {
   return h('details', { class: 'push', open: window.innerHeight > 760 }, h('summary', {}, 'Map key'),
     h('div', { class: 'key' }, LAND.map((color, t) => t > 0 && h('span', {}, h('i', { style: { background: color } }), TERRAIN[t].name))),
-    h('p', { class: 'muted', style: { 'margin-top': '10px' } }, 'Warm, easy land is cheap to drill and often has oil, but pays little. Sea, swamp and cities cost more and pay more. Oil is likelier next to other wells.'));
+    h('p', { class: 'muted', style: { 'margin-top': '10px' } }, landNote()), factorTable());
 }
 
 // ------------------------------------------------------- end of the turn
