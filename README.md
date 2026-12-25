@@ -22,7 +22,9 @@ Then open http://localhost:8080. The game saves itself in your browser after eve
 
 There are no accounts. The game runs in the host's browser, so the host has to keep that tab open. If the host closes it, the others wait, and the host can open the same game again later. A player who drops out can come back the same way.
 
-The browsers talk to each other directly, which means the host and the players can see each other's internet address. The free public [PeerJS](https://peerjs.com) server only helps them find each other. Some strict networks, mostly at work or school, block this kind of connection.
+The browsers talk to each other directly, which means the host and the players can see each other's internet address. The free public [PeerJS](https://peerjs.com) server only helps them find each other.
+
+Many networks don't allow a direct connection. The game then takes a detour by itself, through a free public message server ([EMQX](https://www.emqx.com/en/mqtt/public-mqtt5-broker) or [HiveMQ](https://www.hivemq.com/mqtt/free-mqtt-broker/)). What goes through it is encrypted with a key made from the game code. That keeps out curious readers, but a six-letter code can be guessed by someone determined, so don't use a company name you want to keep private.
 
 ## What's in this version
 
@@ -42,9 +44,9 @@ The browsers talk to each other directly, which means the host and the players c
 ## Development
 
 - `src/engine/`: the rules, with no screen code. The game state is plain data with its own random seed, so a saved game always plays out the same way.
-- `src/online/`: online games. `room.js` decides who may do what, `view.js` keeps the game's secrets with the host, and `net.js` connects the browsers.
+- `src/online/`: online games. `room.js` decides who may do what, `view.js` keeps the game's secrets with the host, `net.js` connects the browsers, and `relay.js` is the detour for when they can't connect directly.
 - `src/ui/`: the screen.
-- `src/config.js`: the game's name, and the server that helps browsers find each other. To change the name, also change the title in `index.html`.
+- `src/config.js`: the game's name, and the servers that online games use. To change the name, also change the title in `index.html`.
 - `vendor/`: PeerJS, the one library we use, under its own MIT license.
 - `docs/rules.md`: every rule and formula, and where we differ from the original.
 

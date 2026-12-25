@@ -1,6 +1,7 @@
 // Connects the browsers. The host's browser runs the game, and every other
-// player has a direct line to it. PeerJS (in vendor/) sets up those lines with
-// the help of a small public server, which never sees the game.
+// player has a line to it. PeerJS (in vendor/) sets up direct lines with the
+// help of a small public server, which never sees the game. Where a direct line
+// is impossible, relay.js provides one with a detour.
 //
 // hostGame() and joinGame() both return a session: { isHost, code, act, leave }.
 // What happens is reported through the "on" functions:
@@ -8,14 +9,16 @@
 //   problem(text)                          the last move wasn't allowed
 //   status(text or null)                   trouble with the connection, or none
 //   end(text)                              the session is over for good
-import { MEETING_SERVER } from '../config.js';
+import { MEETING_SERVER, RELAY_SERVERS } from '../config.js';
 import { Room, HOST } from './room.js';
 import { publicView, Differ } from './view.js';
+import { listen, call, Line } from './relay.js';
 
 const PREFIX = 'oil-barons-remake-';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // no I, L or O, which look like other things
 const PROTOCOL = 1; // goes up when old and new versions of the game can't play together
-const PING = 4000, SILENCE = 16_000, PATIENCE = 15_000;
+const PING = 4000, SILENCE = 16_000, PATIENCE = 25_000;
+const DETOUR = 4000; // how long a direct line may take before we also try the detour
 const MAX_MESSAGE = 4000; // characters; a player never has more to say than this
 
 const randomCode = () => Array.from(crypto.getRandomValues(new Uint32Array(6)), (v) => LETTERS[v % LETTERS.length]).join('');
@@ -46,7 +49,7 @@ export function hostGame({ options, name, saved, summary, on, onSave }) {
   const room = new Room(saved?.options ?? options, saved?.room);
   const me = saved ? room.join(room.seats[HOST].token, '') : room.join(newToken(), name);
   const lines = new Map(); // connection: { seat, heard }
-  let code = saved?.code ?? randomCode(), peer = null, closed = false, timer = null, retry = null, clashes = 0, differ = new Differ();
+  let code = saved?.code ?? randomCode(), peer = null, closed = false, timer = null, retry = null, clashes = 0, relay = null, reachable = false, differ = new Differ();
   const table = saved?.summary ?? summary;
   const session = { isHost: true, get code() { return code; }, act, leave, start: () => { room.start(); sync(); }, again: () => { room.again(); differ = new Differ(); sync(); } };
 
@@ -100,33 +103,50 @@ export function hostGame({ options, name, saved, summary, on, onSave }) {
     } else if (m?.t === 'bye') drop(conn);
   }
 
+  function welcome(conn) {
+    if (closed) return conn.close();
+    lines.set(conn, { seat: null, heard: Date.now() });
+    conn.on('data', (text) => hear(conn, text));
+    conn.on('close', () => drop(conn));
+    conn.on('error', () => drop(conn));
+  }
+
+  /** From here on the code can't change any more. */
+  function openRelay() {
+    if (closed || relay) return;
+    relay = listen(RELAY_SERVERS, code, { onLine: welcome, onUp: up });
+  }
+
+  /** Players can reach us, one way or the other. */
+  function up() {
+    if (closed) return;
+    reachable = true;
+    on.status(null);
+    sync();
+  }
+
   function open() {
     if (closed) return;
     peer = new window.Peer(PREFIX + code, MEETING_SERVER);
-    peer.on('open', () => { clashes = 0; on.status(null); sync(); });
-    peer.on('connection', (conn) => {
-      lines.set(conn, { seat: null, heard: Date.now() });
-      conn.on('data', (text) => hear(conn, text));
-      conn.on('close', () => drop(conn));
-      conn.on('error', () => drop(conn));
-    });
+    peer.on('open', () => { clashes = 0; openRelay(); up(); });
+    peer.on('connection', welcome);
     peer.on('error', (e) => {
       if (closed) return;
       if (e.type === 'browser-incompatible') return end('This browser can\'t play online.');
       if (e.type === 'unavailable-id') {
-        if (!saved && !lines.size && !room.s) code = randomCode();
-        else if (++clashes > 25) return end('This game is still open in another tab or window. Close it there first.');
-      }
+        if (!saved && !relay) code = randomCode();
+        else if (!relay && ++clashes > 25) return end('This game is still open in another tab or window. Close it there first.');
+      } else openRelay();
       // Anything else that matters also closes the line to the server, and then we try again.
       if (['network', 'server-error', 'socket-error', 'socket-closed', 'unavailable-id'].includes(e.type)) again();
     });
     peer.on('disconnected', again);
   }
 
-  /** New players can't find us without the server, but running games go on. */
+  /** Without the server nobody can set up a direct line, but open lines and the detour go on. */
   function again() {
     if (closed || retry) return;
-    on.status(lines.size ? 'Lost the meeting server. The game goes on, but nobody new can join until it is back.' : 'Connecting to the meeting server…');
+    if (!reachable) on.status('Connecting to the meeting server…');
     retry = setTimeout(() => {
       retry = null;
       if (closed || (peer.open && !peer.disconnected)) return;
@@ -146,6 +166,7 @@ export function hostGame({ options, name, saved, summary, on, onSave }) {
     clearInterval(pulse);
     clearTimeout(timer);
     clearTimeout(retry);
+    setTimeout(() => relay?.(), 300);
     window.removeEventListener('pagehide', leave);
     const old = peer;
     setTimeout(() => old?.destroy(), 300); // give the last message time to go out
@@ -162,25 +183,44 @@ export function hostGame({ options, name, saved, summary, on, onSave }) {
 
 export function joinGame({ code, name, token, on }) {
   let peer = null, conn = null, closed = false, joined = false, timer = null, tries = 0, heard = 0;
+  let detour = null, stopRelay = null, relayed = false; // relayed: the detour was what worked last time
   const session = { isHost: false, code, act: (cmd) => { if (conn?.open) send(conn, { t: 'act', cmd }); }, leave };
 
   function connect() {
     if (closed) return;
     const line = peer = new window.Peer(MEETING_SERVER);
     const current = (fn) => (...args) => { if (!closed && peer === line) fn(...args); };
-    clearTimeout(timer);
-    timer = setTimeout(current(() => fail('Couldn\'t get through to the host. Some networks, often at work or school, block direct connections. Another network, such as a phone\'s, may work.')), PATIENCE);
+    let why = 'Couldn\'t get through to the host. Ask the host to keep the game open on the screen, and try again. If that doesn\'t help, try another network, such as a phone\'s.';
+    const giveUp = (wait) => { clearTimeout(timer); timer = setTimeout(current(() => fail(why)), wait); };
+    const tryRelay = current(() => { clearTimeout(detour); stopRelay ??= call(RELAY_SERVERS, code, current(use)); });
+    /** The first line that opens is the one we use. Only then do we say hello, so the host never sees us twice. */
+    function use(found) {
+      if (conn) return found.close();
+      conn = found;
+      clearTimeout(detour);
+      relayed = conn instanceof Line;
+      if (!relayed) { stopRelay?.(); stopRelay = null; }
+      heard = Date.now();
+      conn.on('data', current((text) => { if (conn === found) hear(text); }));
+      conn.on('close', current(() => { if (conn === found) fail('The host closed the connection.'); }));
+      return send(conn, { t: 'hello', v: PROTOCOL, name, token });
+    }
+    giveUp(PATIENCE);
+    clearTimeout(detour);
+    detour = setTimeout(tryRelay, relayed ? 0 : DETOUR);
     line.on('open', current(() => {
       if (conn) return;
-      conn = line.connect(PREFIX + code, { reliable: true });
-      conn.on('open', current(() => { heard = Date.now(); send(conn, { t: 'hello', v: PROTOCOL, name, token }); }));
-      conn.on('data', current((text) => hear(text)));
-      conn.on('close', current(() => fail('The host closed the connection.')));
+      const direct = line.connect(PREFIX + code, { reliable: true });
+      direct.on('open', current(() => use(direct)));
     }));
     line.on('error', current((e) => {
+      if (conn) return;
       if (e.type === 'browser-incompatible') return end('This browser can\'t play online.');
-      if (e.type === 'peer-unavailable') return fail(`There is no open game with the code ${code}. Check the code, and that the host still has the game open.`);
-      if (!conn?.open) fail('Can\'t reach the meeting server. Check your connection and try again.');
+      // The host may still be there by way of the detour, so give that a moment.
+      why = e.type === 'peer-unavailable' ? `There is no open game with the code ${code}. Check the code, and that the host still has the game open.`
+        : 'Can\'t reach the servers for online games. Check your connection and try again.';
+      tryRelay();
+      giveUp(e.type === 'peer-unavailable' ? 6000 : 12_000);
     }));
   }
 
@@ -211,6 +251,9 @@ export function joinGame({ code, name, token, on }) {
     const old = peer;
     peer = null;
     conn = null;
+    clearTimeout(detour);
+    stopRelay?.();
+    stopRelay = null;
     old?.destroy();
   }
 
@@ -226,9 +269,9 @@ export function joinGame({ code, name, token, on }) {
     closed = true;
     clearInterval(pulse);
     clearTimeout(timer);
+    clearTimeout(detour);
     window.removeEventListener('pagehide', leave);
-    const old = peer;
-    setTimeout(() => old?.destroy(), 300);
+    setTimeout(hangUp, 300);
   }
   function end(text) { leave(); on.end(text); }
 
