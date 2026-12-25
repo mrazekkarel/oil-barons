@@ -8,6 +8,9 @@ import { Board, COLORS, LAND } from './board.js';
 import { h, money, shortMoney, feet, plural } from './dom.js';
 import { showSetup } from './setup.js';
 import { animateDrill } from './drill-view.js';
+import { play, drillSound, soundOn, setSound, wakeSound } from './sound.js';
+import { netWorthChart } from './chart.js';
+import { showHelp } from './help.js';
 
 const SAVE = 'oil-game-save';
 const app = document.getElementById('app');
@@ -55,7 +58,32 @@ function setup() {
   });
 }
 
+function soundButton() {
+  const b = h('button', { type: 'button', onclick: () => { setSound(!soundOn()); label(); play('bid'); } });
+  const label = () => { b.textContent = soundOn() ? 'Sound on' : 'Sound off'; };
+  label();
+  return b;
+}
+
+/** Plays what belongs to the latest change in the game, and nothing if it only got redrawn. */
+function cue() {
+  const a = s.auction, d = s.drill, { news } = s;
+  const now = [s.phase, s.turn, a?.stage, a?.log?.length, a?.calls, view.fresh ? 'drilling' : d && `${d.stage} ${d.depth}`, news?.title];
+  const was = view.heard ?? now;
+  view.heard = now;
+  const changed = now.map((v, k) => v !== was[k]);
+  if (!changed.includes(true) || view.fresh) return;
+  if (changed[0] && s.phase === 'report') play('report');
+  else if (s.phase === 'over') play(s.winner.player === null ? 'lose' : 'win');
+  else if (s.phase === 'news') play(news.id === 'accident' || news.id === 'slick' || news.id === 'trial' ? 'alarm' : 'paper');
+  else if (s.phase === 'auction' && a?.stage === 'sold' && changed[2]) play('sold');
+  else if (s.phase === 'auction' && changed[3] && a?.log?.length) play('bid');
+  else if (s.phase === 'auction' && changed[4] && a?.calls) play('going');
+  else if (d && changed[5]) play({ protest: 'stopped', waiting: 'nothing', dry: 'dry', strike: d.wells > 1 ? 'gusher' : 'strike' }[d.stage]);
+}
+
 function start(state) {
+  wakeSound();
   s = state;
   view = { select: null };
   const canvas = h('canvas', { tabindex: '0', role: 'application', 'aria-label': 'Game board. Use the arrow keys to move and Enter to choose a square.' });
@@ -69,7 +97,8 @@ function start(state) {
   };
   ui.map.append(canvas, ui.tip);
   app.replaceChildren(h('main', { class: 'game' },
-    h('header', { class: 'bar' }, h('h1', {}, GAME_TITLE), ui.turn, ui.target, ui.oil, h('button', { type: 'button', onclick: setup }, 'Leave game')),
+    h('header', { class: 'bar' }, h('h1', {}, GAME_TITLE), ui.turn, ui.target, ui.oil, 
+      h('div', { class: 'tools' }, h('button', { type: 'button', onclick: showHelp }, 'Help'), soundButton(), h('button', { type: 'button', onclick: setup }, 'Leave game'))),
     ui.map, ui.panel, ui.strip));
   canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') hover(board.squareAt(e)); });
   canvas.addEventListener('pointerleave', () => hover(null));
@@ -181,6 +210,7 @@ function render() {
   if (view.deal) Object.assign(b, { focus: view.deal.parcel, marked: null });
   b.draw(s);
 
+  cue();
   const screens = { auction: auctionScreen, field: fieldScreen, report: reportScreen, dry: dryScreen, news: newsScreen, over: overScreen };
   ui.panel.classList.toggle('paper', s.phase === 'news');
   show(view.deal ? dealScreen() : screens[s.phase]());
@@ -336,7 +366,7 @@ function dealScreen() {
 
 // --------------------------------------------------------------- drilling
 
-const endGo = then(() => { view = { select: null }; g.endGo(s); });
+const endGo = then(() => { view = { select: null, heard: view.heard }; g.endGo(s); });
 
 function fieldScreen() {
   if (s.drill) return drillScreen();
@@ -385,7 +415,7 @@ function fieldScreen() {
     h('div', {}, h('p', {}, 'Drill to ', label), depth),
     h('table', { class: 'sheet' }, h('tbody', {}, row('Cost to drill', cost, 'total'))),
     h('div', { class: 'row' },
-      site.status === 'new' && button(`Survey first (${shortMoney(surveyCost)})`, then(() => { view.depth = Number(depth.value); say(`${g.survey(s, i)}% chance of oil`); }), true),
+      site.status === 'new' && button(`Survey first (${shortMoney(surveyCost)})`, then(() => { view.depth = Number(depth.value); say(`${g.survey(s, i)}% chance of oil`); play('survey'); }), true),
       drillButton),
     button('End go without drilling', endGo)];
 }
@@ -398,7 +428,7 @@ function drillScreen() {
   const canvas = h('canvas', { class: 'drill', role: 'img', 'aria-label': `Drill at ${feet(d.depth)}` });
   if (view.fresh) {
     view.fresh = false;
-    queueMicrotask(() => animateDrill(canvas, { terrain: s.terrain[i], sheet, from: d.from, to: d.depth, strike: d.stage === 'strike', gusher: d.wells > 1, done: render }));
+    queueMicrotask(() => animateDrill(canvas, { terrain: s.terrain[i], sheet, from: d.from, to: d.depth, strike: d.stage === 'strike', gusher: d.wells > 1, onDrill: drillSound, done: render }));
     // Cash and board already include the result, so hide it until the bit arrives.
     ui.board.draw({ ...s, sites: s.sites.map((site, k) => (k === i ? { status: 'surveyed', survey: '…' } : site)) });
     return [who(s.current), h('h2', {}, 'Drilling…'), canvas];
@@ -528,7 +558,8 @@ function overScreen() {
     s.winner.seized && h('p', {}, `The industry was seized, so the game ends here. ${s.players[win].name} was ahead and wins.`),
     h('p', {}, win === null ? `Neither company reached ${money(s.goal)}.` : `Net worth: ${money(g.netWorth(s.players[win]))} after ${plural(s.turn, 'turn')}.`),
     h('table', { class: 'sheet' }, h('tbody', {}, order.map((p) => row(h('span', { class: 'who' }, badge(p), s.players[p].name), money(g.netWorth(s.players[p])))))),
-    button('New game', setup, true)];
+    button('New game', setup, true),
+    s.history.length > 1 && h('div', {}, h('h3', {}, 'Net worth by turn'), netWorthChart(s.history, s.players.map((p) => p.name)))];
 }
 
 setup();

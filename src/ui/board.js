@@ -3,7 +3,8 @@
 import { W, H, at, xy } from '../engine/map.js';
 import { isRival } from '../engine/game.js';
 
-export const COLORS = ['#d8412f', '#1f5fbf', '#7a3fa0', '#0b7a75', '#c2570c', '#b8246f', '#2b2f3a', '#5a6b12'];
+// Checked to stay apart for color-blind players too, above all the first four.
+export const COLORS = ['#d8412f', '#1f5fbf', '#038638', '#a904a9', '#863a27', '#ef0692', '#647811', '#3788be'];
 export const LAND = [null, '#ecd49c', '#d3df9f', '#bcc283', '#f4f8fa', '#7db7d8', '#f5e6bd', '#86b182', '#b9ada1',
   '#5b9a6c', '#929f80', '#a8cfe2', '#cfe2ec', '#d5d0da'];
 

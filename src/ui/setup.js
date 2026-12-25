@@ -4,6 +4,7 @@ import { TERRAIN } from '../engine/terrain.js';
 import { customFactors, LIMITS, TURN_RANGES } from '../engine/modes.js';
 import { COLORS } from './board.js';
 import { h, shortMoney } from './dom.js';
+import { showHelp } from './help.js';
 import { showMapEditor } from './map-editor.js';
 
 const LAST = 'oil-game-setup';
@@ -167,6 +168,6 @@ export function showSetup(root, { saved, onStart, onResume, openMore = false, dr
   draw();
   root.replaceChildren(h('main', { class: 'setup' },
     saved && h('div', { class: 'resume' }, h('p', {}, `Saved game: turn ${saved.turn}, ${saved.players.map((p) => p.name).join(', ')}. Starting a new game replaces it.`), h('button', { type: 'button', class: 'btn', onclick: onResume }, 'Resume')) || '',
-    h('header', {}, h('h1', {}, GAME_TITLE), h('p', {}, 'Buy land, test the ground and drill for oil. For 1 to 8 players around one screen.')),
+    h('header', {}, h('h1', {}, GAME_TITLE), h('p', {}, 'Buy land, test the ground and drill for oil. For 1 to 8 players around one screen.'), h('button', { type: 'button', class: 'btn', onclick: showHelp }, 'How to play')),
     form));
 }

@@ -23,8 +23,10 @@ Then open http://localhost:8080. The game saves itself in your browser after eve
 - Four kinds of game: Classic, Reality (oil pools hidden under the map), Custom and Gamble
 - Options for cash, taxes, rivals, surveys, secret goals and a map you draw yourself
 - Three ways to win: most money after a set number of turns, a race to a goal, or solo
+- Sound effects made on the spot in the browser, with an off switch
+- A how-to-play page, and a net worth chart when the game ends
 
-Not in yet: sound. Online play is planned for version 2.
+Online play is planned for version 2.
 
 ## Development
 

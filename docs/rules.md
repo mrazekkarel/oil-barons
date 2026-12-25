@@ -242,5 +242,7 @@ One event per turn. There is always a 0.8% chance of wealth redistribution first
 
 ## Our own additions
 
+- **Sound:** all new, generated from tones and noise. Nothing is copied from the original's tunes.
+- **Net worth chart:** the game keeps every company's net worth after each turn and draws it at the end.
 - **Map:** generated fresh, with ice in the north, ocean along the edges and desert in the south. **Decision:** we don't reuse the original map.
 - **Version 2:** online multiplayer. To make that easier, the rules engine will be separate from the screen and driven by a seeded random generator.

@@ -40,6 +40,7 @@ export function newGame(options) {
     phase: 'auction', // auction, field, report, dry, news, over
     current: 0,
     auction: null, drill: null, report: null, dryQueue: [], dryLog: [], winner: null,
+    history: [], // net worth of every company after each turn
   };
   if (s.secret && s.goal) s.goal = Math.floor(s.goal * (0.75 + rnd(s) * 0.5));
   if (s.secret && mode === 'timed') {
@@ -428,6 +429,7 @@ function settle(s) {
     player.earned = 0;
     return row;
   });
+  s.history.push(s.report.map((r) => r.net));
   s.phase = 'report';
   checkWin(s);
 }
@@ -537,5 +539,7 @@ export function upgrade(s) {
       surveyError: 0.15, accuracyKnown: true, factorsKnown: true,
     });
   }
-  return s?.version === 3 ? s : null;
+  if (s?.version !== 3) return null;
+  s.history ??= []; // the first games of this version didn't keep it
+  return s;
 }

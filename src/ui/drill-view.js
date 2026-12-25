@@ -3,7 +3,10 @@ import { FONT, LAND } from './board.js';
 
 const ROCK = ['#c9a878', '#b48d62', '#a27c5b', '#8b6a55', '#75594e', '#5f4a47', '#4b3c40'];
 
-export function animateDrill(canvas, { terrain, sheet, from, to, strike, gusher, still = false, done }) {
+/** Milliseconds the drill takes on screen. */
+export const drillTime = (feet, maxDepth) => 700 + (feet / maxDepth) * 2300;
+
+export function animateDrill(canvas, { terrain, sheet, from, to, strike, gusher, still = false, onDrill, done }) {
   const ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
   if (!w) return void done?.();
   canvas.width = w * ratio;
@@ -78,7 +81,8 @@ export function animateDrill(canvas, { terrain, sheet, from, to, strike, gusher,
     if (done) setTimeout(done, 0);
     return;
   }
-  const length = 700 + ((to - from) / sheet.maxDepth) * 2300, begin = performance.now();
+  const length = drillTime(to - from, sheet.maxDepth), begin = performance.now();
+  onDrill?.(length / 1000);
   const step = (now) => {
     if (!canvas.isConnected) return;
     const t = now - begin, k = Math.min(1, t / length);
