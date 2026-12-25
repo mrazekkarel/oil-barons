@@ -1,4 +1,4 @@
-# Oil Barons (working title)
+# Oil Barons
 
 A browser game about buying land, surveying it and drilling for oil, for 1 to 8 players around one screen. It follows the rules of a 1980s DOS game, with all-new code, art, text and maps.
 
