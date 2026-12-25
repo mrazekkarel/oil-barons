@@ -4,7 +4,9 @@ A browser game about buying land, surveying it and drilling for oil, for 1 to 8 
 
 ## Play
 
-You need [Node.js](https://nodejs.org) 22 or newer. There is nothing to install.
+**[Play it in your browser](https://mrazekkarel.github.io/oil-barons/)**
+
+To run it on your own computer, you need [Node.js](https://nodejs.org) 22 or newer. There is nothing to install.
 
 ```
 npm start
@@ -32,7 +34,7 @@ Online play is planned for version 2.
 
 - `src/engine/`: the rules, with no screen code. The game state is plain data with its own random seed, so a saved game always plays out the same way.
 - `src/ui/`: the screen.
-- `src/config.js`: the game's name. Change it there.
+- `src/config.js`: the game's name. To change it, also change the title in `index.html`.
 - `docs/rules.md`: every rule and formula, and where we differ from the original.
 
 Run the tests with `npm test`.
