@@ -251,6 +251,7 @@ One event per turn. There is always a 0.8% chance of wealth redistribution first
 The rules are the same as around one screen. These are the **decisions** about who does what when everyone has their own.
 
 - **The host's browser runs the game.** It checks every move, and sends the others only what they would see at the table. Hidden pools, coming results, a secret goal and how keen the rivals are never leave the host. A host who opens the browser's developer tools could look them up, so play with people you trust.
+- **Connections:** browsers connect directly if their networks allow it. After 4 seconds without success the game also tries a detour through a public message server, and uses whichever works first.
 - **One company per browser**, 2 to 8 in all. Solo games and a different starting cash per company are only for games on one screen.
 - **Pages without a choice** (results, news, the end of an auction) turn once everyone has pressed the button. The host can go on without waiting after pressing it.
 - **An auction** starts as soon as one player wants it. Skipping it takes more than half of the votes once everyone has voted, and otherwise another parcel comes up. If parcels can't be swapped, it is skipped only when more than half want that, and until then the page stays.
