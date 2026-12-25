@@ -1,6 +1,6 @@
 # Oil Barons
 
-A browser game about buying land, surveying it and drilling for oil, for 1 to 8 players around one screen. It follows the rules of a 1980s DOS game, with all-new code, art, text and maps.
+A browser game about buying land, surveying it and drilling for oil, for 1 to 8 players, around one screen or online. It follows the rules of a 1980s DOS game, with all-new code, art, text and maps.
 
 ## Play
 
@@ -14,6 +14,16 @@ npm start
 
 Then open http://localhost:8080. The game saves itself in your browser after every step.
 
+### Online
+
+1. One player picks "Start an online game", chooses the settings and gets a six-letter code and a link.
+2. The others open the link, or pick "Join an online game" and type the code.
+3. The host presses "Start game". There can be 2 to 8 players, one company per browser.
+
+There are no accounts. The game runs in the host's browser, so the host has to keep that tab open. If the host closes it, the others wait, and the host can open the same game again later. A player who drops out can come back the same way.
+
+The browsers talk to each other directly, which means the host and the players can see each other's internet address. The free public [PeerJS](https://peerjs.com) server only helps them find each other. Some strict networks, mostly at work or school, block this kind of connection.
+
 ## What's in this version
 
 - A new map every game, with 13 kinds of terrain and about 250 parcels
@@ -21,6 +31,7 @@ Then open http://localhost:8080. The game saves itself in your browser after eve
 - Surveys, drilling, dry holes and gushers
 - Royalties, debt and interest, and wells that run dry
 - A newspaper at the end of every turn: Congress, oil prices, disasters, blowouts, lawsuits, dilemmas and lucky breaks
+- Online games for 2 to 8 players, with a code to share
 - Private land deals between players
 - Four kinds of game: Classic, Reality (oil pools hidden under the map), Custom and Gamble
 - Options for cash, taxes, rivals, surveys, secret goals and a map you draw yourself
@@ -28,13 +39,13 @@ Then open http://localhost:8080. The game saves itself in your browser after eve
 - Sound effects made on the spot in the browser, with an off switch
 - A how-to-play page, and a net worth chart when the game ends
 
-Online play is planned for version 2.
-
 ## Development
 
 - `src/engine/`: the rules, with no screen code. The game state is plain data with its own random seed, so a saved game always plays out the same way.
+- `src/online/`: online games. `room.js` decides who may do what, `view.js` keeps the game's secrets with the host, and `net.js` connects the browsers.
 - `src/ui/`: the screen.
-- `src/config.js`: the game's name. To change it, also change the title in `index.html`.
+- `src/config.js`: the game's name, and the server that helps browsers find each other. To change the name, also change the title in `index.html`.
+- `vendor/`: PeerJS, the one library we use, under its own MIT license.
 - `docs/rules.md`: every rule and formula, and where we differ from the original.
 
 Run the tests with `npm test`.

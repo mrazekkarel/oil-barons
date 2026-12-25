@@ -6,7 +6,7 @@ Items marked **Decision** are where the remake has to differ from the original o
 
 ## Overview
 
-- 1 to 8 players share one screen. Each runs an oil company.
+- 1 to 8 players share one screen, or play online. Each runs an oil company.
 - The board is 50 × 40 squares. Each square has one of 13 terrain types.
 - Squares are grouped into parcels. Land is owned by the parcel, and wells are drilled on single squares.
 - Each player starts with $1,500,000 and 4 random parcels.
@@ -245,4 +245,16 @@ One event per turn. There is always a 0.8% chance of wealth redistribution first
 - **Sound:** all new, generated from tones and noise. Nothing is copied from the original's tunes.
 - **Net worth chart:** the game keeps every company's net worth after each turn and draws it at the end.
 - **Map:** generated fresh, with ice in the north, ocean along the edges and desert in the south. **Decision:** we don't reuse the original map.
-- **Version 2:** online multiplayer. To make that easier, the rules engine will be separate from the screen and driven by a seeded random generator.
+
+## Online play
+
+The rules are the same as around one screen. These are the **decisions** about who does what when everyone has their own.
+
+- **The host's browser runs the game.** It checks every move, and sends the others only what they would see at the table. Hidden pools, coming results, a secret goal and how keen the rivals are never leave the host. A host who opens the browser's developer tools could look them up, so play with people you trust.
+- **One company per browser**, 2 to 8 in all. Solo games and a different starting cash per company are only for games on one screen.
+- **Pages without a choice** (results, news, the end of an auction) turn once everyone has pressed the button. The host can go on without waiting after pressing it.
+- **An auction** starts as soon as one player wants it. Skipping it takes more than half of the votes once everyone has voted, and otherwise another parcel comes up. If parcels can't be swapped, it is skipped only when more than half want that, and until then the page stays.
+- **Bidding:** one player at a time can stop the clock to bid, for 20 seconds at most. "Going" is called every 2 seconds instead of 1.1.
+- **Private deals:** one side makes an offer, and the other has to accept it.
+- **Someone who is gone** keeps their company. The host plays for them until they are back, except that nobody bids or trades land for them. The host can also step in for a player who is connected but not reacting. That ends with that player's next move.
+- **Coming back:** from the same browser, or from any other with the game's code and the same company name.

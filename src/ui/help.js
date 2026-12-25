@@ -13,7 +13,9 @@ const PARTS = [
   ['Money', ['You may go into debt to bid or drill. If royalties don\'t clear it, you pay interest every turn.',
     'Easy land is cheap with small payoffs. The sea, swamps and cities cost a fortune and pay one.',
     'Trouble goes on your record. A company with a record is the first to be sued or investigated.']],
-  ['Keys', ['1 to 8: bid. Arrow keys: move around the map once it is selected. Enter: choose a square.']],
+  ['Online', ['One player starts an online game and shares the code or the link. The game runs in that player\'s browser, so the host has to keep the tab open.',
+    'Results and news turn when everyone has pressed the button. If someone drops out, the host plays for them until they are back.']],
+  ['Keys', ['1 to 8: bid with that company. Arrow keys: move around the map once it is selected. Enter: choose a square.']],
 ];
 
 export function showHelp() {
