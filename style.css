@@ -109,6 +109,16 @@ input[type=range] { width: 100%; height: 32px; accent-color: var(--accent); }
 details > summary { cursor: pointer; font-weight: 600; }
 .push { margin-top: auto; }
 
+/* The newspaper */
+.panel.paper { background: #f8f5ec; font: 17px/1.5 Georgia, "Times New Roman", serif; }
+.masthead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-block: 3px double var(--ink); padding: 6px 0; font: 700 19px Georgia, "Times New Roman", serif; }
+.masthead .num { font-size: 14px; font-weight: 400; }
+.paper h2 { font: 700 32px/1.12 Georgia, "Times New Roman", serif; }
+.paper .who, .paper .btn { font-family: var(--text); font-size: 15px; }
+.answers { display: grid; gap: 8px; }
+.answers .btn { text-align: left; }
+.answers small { display: block; font-weight: 400; font-size: 13px; color: var(--soft); }
+
 @media (max-width: 1000px) {
   .strip { grid-template-columns: repeat(min(var(--n), 4), minmax(0, 1fr)); }
 }

@@ -64,6 +64,7 @@ export class Board {
     this.selected = null;
     this.marked = null; // squares to choose from
     this.focus = null; // parcel on offer
+    this.glow = null; // squares in the news
   }
 
   /** Fits the board to a box, in CSS pixels. */
@@ -153,7 +154,12 @@ export class Board {
       this.outline(c, has, u * 0.1);
     });
 
+    if (Object.keys(s.parks).length) this.hatch(c, (i) => s.parks[s.parcel[i]]);
     s.sites.forEach((site, i) => this.site(c, site, i));
+    if (this.glow?.length) {
+      const lit = new Set(this.glow);
+      this.shine(c, (x, y) => x >= 0 && y >= 0 && x < W && y < H && lit.has(at(x, y)));
+    }
     if (this.focus !== null) this.shine(c, (x, y) => x >= 0 && y >= 0 && x < W && y < H && s.parcel[at(x, y)] === this.focus);
     if (this.marked) this.marked.forEach((i) => this.ring(c, i, '#f0b429'));
     if (this.selected !== null) this.ring(c, this.selected, '#17233b');
@@ -162,6 +168,23 @@ export class Board {
       c.strokeStyle = '#17233b';
       c.lineWidth = 1.5;
       c.strokeRect(x * u + 0.75, y * u + 0.75, u - 1.5, u - 1.5);
+    }
+  }
+
+  /** Stripes over land that is closed to drilling: green for parks, gray for reservations. */
+  hatch(c, kindOf) {
+    const u = this.cell;
+    c.lineWidth = Math.max(1, u * 0.12);
+    for (let i = 0; i < W * H; i++) {
+      const kind = kindOf(i);
+      if (!kind) continue;
+      const [x, y] = xy(i), l = x * u, t = y * u;
+      c.strokeStyle = kind === 'national park' ? '#1c6b3c' : '#4a4f5c';
+      c.beginPath();
+      c.moveTo(l, t + u / 2); c.lineTo(l + u / 2, t);
+      c.moveTo(l, t + u); c.lineTo(l + u, t);
+      c.moveTo(l + u / 2, t + u); c.lineTo(l + u, t + u / 2);
+      c.stroke();
     }
   }
 

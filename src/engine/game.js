@@ -3,21 +3,21 @@
 // Formulas and odds are explained in docs/rules.md.
 import { rnd, rint, pick } from './rng.js';
 import { TERRAIN, ICE, OCEAN, ARCTIC, CITY } from './terrain.js';
-import { makeMap, SIZE, at, xy, inside } from './map.js';
+import { makeMap, SIZE, xy } from './map.js';
 import { RIVAL_FIRST, RIVAL_LAST, FINDS } from './names.js';
+import { RIVAL, isRival, netWorth, thousands, bidderName, parcelSquares, usable, around, pay, receive, wellsByTerrain, closed, best, loseWell } from './core.js';
+import { startNews, newNewsState } from './events.js';
+
+export { isRival, netWorth, bidderName, parcelSquares, wellsByTerrain };
 
 export const MAX_PLAYERS = 8;
 export const START_CASH = 1_500_000;
 export const START_PARCELS = 4;
 export const MAX_RAISE = 1_000_000;
-const RIVAL = 100; // parcel owners from here up are computer companies
 const NEVER = 1e9; // "oil depth" where there is no oil
 const RUIN = 1e12;
 const SURVEY_ERROR = 0.15;
-const thousands = (n) => Math.floor(n / 1000) * 1000;
 
-export const isRival = (owner) => owner !== null && owner >= RIVAL;
-export const netWorth = (player) => player.cash + player.intrinsic;
 
 /**
  * @param {{names: string[], mode: 'goal'|'timed'|'solo', goal?: number, turns?: number,
@@ -27,7 +27,7 @@ export function newGame(options) {
   const { names, mode, quick = false, citiesOpen = false } = options;
   if (names.length < (mode === 'solo' ? 2 : 1) || names.length > MAX_PLAYERS) throw new Error('Wrong number of companies');
   const s = {
-    version: 1,
+    version: 2,
     rng: (options.seed ?? Math.floor(Math.random() * 2 ** 32)) >>> 0,
     mode, quick, citiesOpen,
     goal: options.goal ?? null,
@@ -36,10 +36,11 @@ export function newGame(options) {
     interest: 0.1,
     tax: 0,
     players: names.map((name) => ({ name, cash: START_CASH, intrinsic: 0, spent: 0, earned: 0 })),
-    phase: 'auction', // auction, field, report, dry, over
+    phase: 'auction', // auction, field, report, dry, news, over
     current: 0,
     auction: null, drill: null, report: null, dryQueue: [], dryLog: [], winner: null,
   };
+  Object.assign(s, newNewsState(s));
   const { terrain, parcel } = makeMap(s);
   s.terrain = terrain;
   s.parcel = parcel;
@@ -64,16 +65,6 @@ function soloGoal(s, turns, skill) {
   const goal = turns ** (1 + skill / 12) * 1_750_000 + rnd(s) * 375_000;
   return Math.max(1_000_000, Math.floor(goal / 1_000_000) * 1_000_000);
 }
-
-export const parcelSquares = (s, parcel) => {
-  const out = [];
-  for (let i = 0; i < SIZE; i++) if (s.parcel[i] === parcel) out.push(i);
-  return out;
-};
-
-/** A parcel with somewhere to drill: not all closed city, and not used up. */
-const usable = (s, parcel) => parcelSquares(s, parcel).some((i) => squareOpen(s, i));
-const squareOpen = (s, i) => ['new', 'surveyed'].includes(s.sites[i].status) && (s.terrain[i] !== CITY || s.citiesOpen);
 
 function freeParcel(s) {
   for (;;) {
@@ -179,7 +170,7 @@ function closeAuction(s) {
   if (!isRival(a.bidder)) pay(s.players[a.bidder], a.price);
 }
 
-export const bidderName = (s, bidder) => (isRival(bidder) ? s.rivals[bidder - RIVAL] : s.players[bidder]).name;
+
 
 /** Leaves the auction. Now and then another parcel comes up straight away. */
 export function leaveAuction(s) {
@@ -193,8 +184,19 @@ export function leaveAuction(s) {
 function startField(s) {
   s.phase = 'field';
   s.auction = null;
-  s.current = 0;
   s.drill = null;
+  s.current = -1;
+  s.missed = [];
+  nextPlayer(s);
+}
+
+/** Moves to the next company, passing over any that must miss a turn. */
+function nextPlayer(s) {
+  while (++s.current < s.players.length && s.skip[s.current]) {
+    s.skip[s.current] = false;
+    s.missed.push(s.current);
+  }
+  if (s.current >= s.players.length) endField(s);
 }
 
 /** Why the current player can't use a square, or null if they can. */
@@ -204,22 +206,10 @@ export function blocked(s, i) {
   if (site.status === 'dry') return 'This was drilled before and came up dry.';
   if (site.status === 'depleted') return 'The well here has run dry.';
   if (s.owners[s.parcel[i]] !== s.current) return 'You can only drill on your own land.';
-  if (s.terrain[i] === CITY && !s.citiesOpen) return 'Cities are closed to drilling.';
-  return null;
+  return closed(s, i);
 }
 
 export const hasWork = (s, p) => s.owners.some((owner, parcel) => owner === p && usable(s, parcel));
-
-/** Squares within the given distance, counted in rings, without the centre. */
-function around(s, i, reach) {
-  const [x, y] = xy(i), out = [];
-  for (let dy = -reach; dy <= reach; dy++) {
-    for (let dx = -reach; dx <= reach; dx++) {
-      if ((dx || dy) && inside(x + dx, y + dy)) out.push(at(x + dx, y + dy));
-    }
-  }
-  return out;
-}
 
 /** Active wells near a square: beside, diagonal, second ring and third ring. */
 export function wellsNear(s, i) {
@@ -253,7 +243,7 @@ export function siteSheet(s, i) {
     perFoot: Math.floor(1 + Math.floor(f.drill / 10) + rnd(s) * f.drill),
     maxDepth: deep * 1000,
     seaFloor: t === OCEAN || t === ARCTIC ? 1000 + 100 * rint(s, 171) : 0,
-    value: 1000 * Math.round(f.payoff * (rnd(s) + rnd(s))),
+    valueLuck: rnd(s) + rnd(s),
     // Hidden from players:
     base: (f.oil / 100) * rnd(s),
     luck: rnd(s),
@@ -262,6 +252,10 @@ export function siteSheet(s, i) {
   site.sheet = sheet;
   return sheet;
 }
+
+// Prices as they stand today, with any surcharges from the news.
+export const surveyCost = (s, i) => siteSheet(s, i).survey + s.surveyExtra;
+export const rigCost = (s, i) => siteSheet(s, i).rig + s.drillExtra;
 
 function oilDepth(s, i) {
   const sheet = s.sites[i].sheet;
@@ -273,8 +267,7 @@ function oilDepth(s, i) {
 export function survey(s, i) {
   const site = s.sites[i];
   if (s.phase !== 'field' || s.drill || blocked(s, i) || site.status !== 'new') return null;
-  const sheet = siteSheet(s, i);
-  pay(s.players[s.current], sheet.survey);
+  pay(s.players[s.current], surveyCost(s, i));
   const reading = chance(s, i) + (rnd(s) * 2 - 1) * SURVEY_ERROR;
   site.survey = Math.floor(100 * Math.min(0.96, Math.max(0, reading)));
   site.status = 'surveyed';
@@ -296,7 +289,7 @@ export function startDrill(s, i, depth) {
     charge(10_000 + rint(s, 900_000) + rint(s, s.turn * 20_000));
     if (rnd(s) < 0.082) return void (d.stage = 'protest');
   }
-  charge(sheet.rig);
+  charge(rigCost(s, i));
   bore(s, depth, charge);
   if (d.stage === 'waiting') d.perFoot = 0; // the next stretch is priced afresh
   if (d.stage === 'waiting') raiseFootage(s);
@@ -344,7 +337,7 @@ function strike(s) {
   const t = s.terrain[d.square], factor = TERRAIN[t].drill;
   const wells = rnd(s) > 0.94 ? 2 : 1;
   d.fees = 1000 * (rint(s, 5 + t) + 1) + 1000 * (rint(s, t * 25) + rint(s, factor) + factor);
-  d.value = site.sheet.value * wells;
+  d.value = 1000 * Math.round(s.payoff[t] * site.sheet.valueLuck) * wells;
   d.wells = wells;
   d.stage = 'strike';
   pay(player, d.fees);
@@ -357,10 +350,16 @@ export function endGo(s) {
   if (s.phase !== 'field' || s.drill?.stage === 'waiting') return;
   s.drill = null;
   s.bonusRound = false;
-  if (++s.current < s.players.length) return;
+  s.missed = [];
+  nextPlayer(s);
+}
+
+function endField(s) {
+  const missed = s.missed;
   if (rnd(s) < 0.07) {
-    s.current = 0;
+    startField(s);
     s.bonusRound = true;
+    s.missed = missed;
     return;
   }
   settle(s);
@@ -368,28 +367,12 @@ export function endGo(s) {
 
 // ---------------------------------------------------- the end of each turn
 
-function pay(player, amount) {
-  player.cash -= amount;
-  player.spent += amount;
-}
-
-function receive(player, amount) {
-  player.cash += amount;
-  player.earned += amount;
-}
-
-export function wellsByTerrain(s, p) {
-  const count = new Array(TERRAIN.length).fill(0);
-  s.sites.forEach((site, i) => { if (site.status === 'well' && site.player === p) count[s.terrain[i]] += site.wells; });
-  return count;
-}
-
 function settle(s) {
   s.report = s.players.map((player, p) => {
     const lines = [];
     wellsByTerrain(s, p).forEach((wells, t) => {
       if (!wells) return;
-      const { payoff } = TERRAIN[t];
+      const payoff = s.payoff[t];
       const each = t === CITY ? rint(s, 7777) + 1 : payoff / 1.5 + rint(s, payoff);
       lines.push({ terrain: t, wells, amount: Math.round(each * wells) * 1000 });
     });
@@ -407,12 +390,12 @@ function settle(s) {
 }
 
 function checkWin(s) {
-  const best = s.players.reduce((top, p, i) => (netWorth(p) > netWorth(s.players[top]) ? i : top), 0);
-  const reached = s.goal !== null && s.mode !== 'timed' && netWorth(s.players[best]) >= s.goal;
+  const top = best(s);
+  const reached = s.goal !== null && s.mode !== 'timed' && netWorth(s.players[top]) >= s.goal;
   const timeUp = s.turnLimit !== null && s.mode !== 'goal' && s.turn >= s.turnLimit;
   const extreme = s.players.some((p) => Math.abs(p.cash) > RUIN);
   if (!reached && !timeUp && !extreme) return;
-  s.winner = s.mode === 'solo' && !reached ? { player: null } : { player: best };
+  s.winner = s.mode === 'solo' && !reached ? { player: null } : { player: top };
 }
 
 /** Moves on from the royalty report: dry wells, then the next turn. */
@@ -448,14 +431,12 @@ function runDry(s) {
     if (choices.length > 1) return;
     failWell(s, choices[0]);
   }
-  if (!s.dryLog.length) nextTurn(s);
+  if (!s.dryLog.length) leaveDry(s);
 }
 
 function failWell(s, i) {
-  const site = s.sites[i];
   s.dryLog.push({ ...s.dryQueue.shift(), square: i });
-  site.wells--;
-  if (site.wells === 0) site.status = 'depleted';
+  loseWell(s, i);
 }
 
 export function chooseDry(s, i) {
@@ -465,8 +446,31 @@ export function chooseDry(s, i) {
   return true;
 }
 
-export function nextTurn(s) {
+export function leaveDry(s) {
   if (s.phase !== 'dry' || s.dryQueue.length) return;
+  if (s.quick) return nextTurn(s);
+  startNews(s);
+}
+
+/** Closes the paper. Called once the news has nothing more to say. */
+export function nextTurn(s) {
+  if (s.winner) return void (s.phase = 'over');
+  s.news = null;
   s.turn++;
+  s.embargo = s.embargoNext;
+  s.embargoNext = false;
+  if (s.skipDrilling) {
+    s.skipDrilling = false;
+    return settle(s);
+  }
   nextAuction(s);
+}
+
+/** Brings a game saved by an older version up to date. */
+export function upgrade(s) {
+  if (s?.version === 1) {
+    Object.assign(s, newNewsState(s), { version: 2, missed: [] });
+    s.sites.forEach(({ sheet }, i) => { if (sheet) sheet.valueLuck = sheet.value / 1000 / TERRAIN[s.terrain[i]].payoff; });
+  }
+  return s?.version === 2 ? s : null;
 }

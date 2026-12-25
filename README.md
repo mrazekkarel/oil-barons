@@ -18,9 +18,10 @@ Then open http://localhost:8080. The game saves itself in your browser after eve
 - Land auctions against five computer companies
 - Surveys, drilling, dry holes and gushers
 - Royalties, debt and interest, and wells that run dry
+- A newspaper at the end of every turn: Congress, oil prices, disasters, blowouts, lawsuits, dilemmas and lucky breaks
 - Three ways to win: most money after a set number of turns, a race to a goal, or solo
 
-Not in yet: private land deals, news and disasters, Reality and Custom modes, sound. Online play is planned for version 2.
+Not in yet: private land deals, Reality and Custom modes, sound. Online play is planned for version 2.
 
 ## Development
 

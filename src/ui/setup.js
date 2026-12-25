@@ -55,7 +55,7 @@ export function showSetup(root, { saved, onStart, onResume }) {
       h('input', { type: 'radio', name: 'mode', value, checked: value === mode, onchange: () => { mode = value; drawNames(); drawSettings(); } }),
       h('span', {}, label, h('small', {}, hint)))), settings),
   h('fieldset', {}, h('legend', {}, 'Options'),
-    check('quick', 'Quick game', 'Fewer auctions, and wells never run dry.'),
+    check('quick', 'Quick game', 'No news, fewer auctions, and wells never run dry.'),
     check('cities', 'Cities open to drilling', 'Expensive and risky, with the biggest payouts.')),
   error,
   h('button', { class: 'btn main wide' }, 'Start game'));

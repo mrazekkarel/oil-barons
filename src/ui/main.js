@@ -1,7 +1,9 @@
-import { GAME_TITLE } from '../config.js';
+import { GAME_TITLE, PAPER_TITLE } from '../config.js';
 import * as g from '../engine/game.js';
+import * as n from '../engine/events.js';
+import { closed } from '../engine/core.js';
 import { W, H, at, xy } from '../engine/map.js';
-import { TERRAIN, CITY } from '../engine/terrain.js';
+import { TERRAIN, CITY, ICE } from '../engine/terrain.js';
 import { Board, COLORS, LAND } from './board.js';
 import { h, money, shortMoney, feet, plural } from './dom.js';
 import { showSetup } from './setup.js';
@@ -24,6 +26,7 @@ const badge = (p) => (g.isRival(p)
   : h('span', { class: 'badge', style: { '--c': COLORS[p] } }, p + 1));
 const who = (p) => h('p', { class: 'who' }, badge(p), h('span', {}, g.bidderName(s, p)));
 const button = (label, onclick, main = false, more = {}) => h('button', { type: 'button', class: main ? 'btn main' : 'btn', onclick, ...more }, label);
+const percent = (v) => `${Math.round(v * 100)}%`;
 const row = (label, value, cls) => h('tr', { class: cls }, h('th', { scope: 'row' }, label), h('td', {}, value));
 
 function save() {
@@ -35,8 +38,7 @@ function save() {
 
 function load() {
   try {
-    const saved = JSON.parse(localStorage.getItem(SAVE));
-    return saved?.version === 1 ? saved : null;
+    return g.upgrade(JSON.parse(localStorage.getItem(SAVE)));
   } catch { return null; }
 }
 
@@ -61,13 +63,13 @@ function start(state) {
   ui = {
     board, canvas,
     tip: h('div', { class: 'tip', hidden: true }),
-    turn: h('span', { class: 'num' }), target: h('span', { class: 'num' }),
+    turn: h('span', { class: 'num' }), target: h('span', { class: 'num' }), oil: h('span', { class: 'num' }),
     map: h('div', { class: 'map' }), panel: h('section', { class: 'panel', 'aria-label': 'Your move', tabindex: '-1' }),
     strip: h('div', { class: 'strip', style: { '--n': s.players.length } }),
   };
   ui.map.append(canvas, ui.tip);
   app.replaceChildren(h('main', { class: 'game' },
-    h('header', { class: 'bar' }, h('h1', {}, GAME_TITLE), ui.turn, ui.target, h('button', { type: 'button', onclick: setup }, 'Leave game')),
+    h('header', { class: 'bar' }, h('h1', {}, GAME_TITLE), ui.turn, ui.target, ui.oil, h('button', { type: 'button', onclick: setup }, 'Leave game')),
     ui.map, ui.panel, ui.strip));
   canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') hover(board.squareAt(e)); });
   canvas.addEventListener('pointerleave', () => hover(null));
@@ -96,7 +98,8 @@ function describe(i) {
   if (site.status === 'surveyed') lines.push(`Survey: ${site.survey}% chance of oil`);
   if (site.status === 'well') lines.push(`${site.wells > 1 ? 'Gusher' : 'Well'}: ${s.players[site.player].name}`);
   if (site.status === 'dry') lines.push('Dry hole');
-  if (site.status === 'depleted') lines.push('Run dry');
+  if (site.status === 'depleted') lines.push('No longer running');
+  if (['new', 'surveyed'].includes(site.status) && closed(s, i)) lines.push(closed(s, i));
   return lines;
 }
 
@@ -117,6 +120,7 @@ function hover(i) {
 
 function clickable(i) {
   if (s.phase === 'field') return !s.drill && !g.blocked(s, i);
+  if (s.phase === 'news') return s.news.pick !== null && n.canSeep(s, s.news.player, i);
   return s.phase === 'dry' && s.dryQueue.length > 0 && g.dryChoices(s, s.dryQueue[0]).includes(i);
 }
 
@@ -126,6 +130,7 @@ function choose(i) {
     if (!g.blocked(s, i)) g.siteSheet(s, i);
     render();
   } else if (s.phase === 'dry' && g.chooseDry(s, i)) render();
+  else if (s.phase === 'news' && n.pickSquare(s, i)) render();
 }
 
 function moveCursor(e) {
@@ -157,15 +162,19 @@ function render() {
   save();
   ui.turn.textContent = s.turnLimit ? `Turn ${s.turn} of ${s.turnLimit}` : `Turn ${s.turn}`;
   ui.target.textContent = s.goal ? `Goal ${shortMoney(s.goal)}` : 'Highest net worth wins';
+  ui.oil.textContent = `Oil ${money(s.barrel)} a barrel`;
   if (!view.fresh) drawStrip(); // while the drill runs, the cash would give the result away
 
   const b = ui.board;
   b.focus = s.phase === 'auction' && s.auction?.parcel !== undefined ? s.auction.parcel : null;
   b.selected = s.phase === 'field' ? s.drill?.square ?? view.select : null;
   b.marked = s.phase === 'dry' && s.dryQueue.length ? g.dryChoices(s, s.dryQueue[0]) : null;
+  if (s.phase === 'news' && s.news.pick) b.marked = s.sites.map((_, i) => i).filter((i) => n.canSeep(s, s.news.player, i));
+  b.glow = s.phase === 'news' ? s.news.squares : null;
   b.draw(s);
 
-  const screens = { auction: auctionScreen, field: fieldScreen, report: reportScreen, dry: dryScreen, over: overScreen };
+  const screens = { auction: auctionScreen, field: fieldScreen, report: reportScreen, dry: dryScreen, news: newsScreen, over: overScreen };
+  ui.panel.classList.toggle('paper', s.phase === 'news');
   show(screens[s.phase]());
 }
 
@@ -280,19 +289,20 @@ const endGo = then(() => { view = { select: null }; g.endGo(s); });
 function fieldScreen() {
   if (s.drill) return drillScreen();
   const p = s.current, i = view.select;
-  const head = [who(p), s.bonusRound && h('p', { class: 'note warn' }, 'Demand for oil has jumped. Everyone gets another go this turn.')];
+  const head = [who(p), missedNote(), s.bonusRound && h('p', { class: 'note warn' }, 'Demand for oil has jumped. Everyone gets another go this turn.')];
   if (i === null || i === undefined) {
     const work = g.hasWork(s, p);
     return [...head, h('h2', {}, work ? 'Pick a square to drill' : 'Nowhere to drill'),
       h('p', {}, work ? 'Choose any square on your land, outlined in your color. You can survey as many as you like, but drilling a well ends your go.'
         : 'You have no unused land. Try to win some at the next auction.'),
-      button('End go without drilling', endGo, !work), legend()];
+      button('End go without drilling', endGo, !work), conditions(), legend()];
   }
   const reason = g.blocked(s, i), name = TERRAIN[s.terrain[i]].name;
-  if (reason) return [...head, h('h2', {}, name), h('p', {}, reason), button('End go without drilling', endGo), legend()];
+  if (reason) return [...head, h('h2', {}, name), h('p', {}, reason), button('End go without drilling', endGo), conditions(), legend()];
 
-  const sheet = g.siteSheet(s, i), site = s.sites[i], n = g.wellsNear(s, i);
-  const near = n.beside + n.diagonal + n.second + n.third;
+  const sheet = g.siteSheet(s, i), site = s.sites[i], wells = g.wellsNear(s, i);
+  const surveyCost = g.surveyCost(s, i), rigCost = g.rigCost(s, i);
+  const near = wells.beside + wells.diagonal + wells.second + wells.third;
   const cost = h('span', { class: 'num' });
   const label = h('span', { class: 'num' });
   const drillButton = button('Drill', () => {
@@ -304,7 +314,7 @@ function fieldScreen() {
   const update = () => {
     const d = Number(depth.value);
     label.textContent = feet(d);
-    cost.textContent = money(sheet.rig + d * sheet.perFoot);
+    cost.textContent = money(rigCost + d * sheet.perFoot);
   };
   depth.addEventListener('input', update);
   update();
@@ -313,17 +323,17 @@ function fieldScreen() {
     site.status === 'surveyed' && h('div', {}, h('p', { class: 'muted' }, 'Survey says'), h('p', { class: 'big' }, `${site.survey}%`), h('p', {}, 'chance of oil, give or take 15 points')),
     near > 0 && h('p', { class: 'note' }, `${plural(near, 'active well')} close by, which makes oil more likely.`),
     h('table', { class: 'sheet' }, h('tbody', {},
-      site.status === 'new' && row('Survey', money(sheet.survey)),
-      row('Rig and crew', money(sheet.rig)),
+      site.status === 'new' && row('Survey', money(surveyCost)),
+      row('Rig and crew', money(rigCost)),
       row('Each foot drilled', money(sheet.perFoot)),
       sheet.seaFloor > 0 && row('Sea floor at', feet(sheet.seaFloor)),
       row('Deepest allowed', feet(sheet.maxDepth)))),
-    s.terrain[i] === 4 && h('p', { class: 'note' }, 'Under the ice, oil is always deeper than 19,000 ft.'),
+    s.terrain[i] === ICE && h('p', { class: 'note' }, 'Under the ice, oil is always deeper than 19,000 ft.'),
     s.terrain[i] === CITY && h('p', { class: 'note warn' }, 'Clearing a city block adds up to $1 million, and protests can stop the job with no refund.'),
     h('div', {}, h('p', {}, 'Drill to ', label), depth),
     h('table', { class: 'sheet' }, h('tbody', {}, row('Cost to drill', cost, 'total'))),
     h('div', { class: 'row' },
-      site.status === 'new' && button(`Survey first (${shortMoney(sheet.survey)})`, then(() => { view.depth = Number(depth.value); say(`${g.survey(s, i)}% chance of oil`); }), true),
+      site.status === 'new' && button(`Survey first (${shortMoney(surveyCost)})`, then(() => { view.depth = Number(depth.value); say(`${g.survey(s, i)}% chance of oil`); }), true),
       drillButton),
     button('End go without drilling', endGo)];
 }
@@ -367,6 +377,24 @@ function drillScreen() {
     h('div', { class: 'row' }, button('Drill deeper', then(() => { g.drillDeeper(s, Number(depth.value)); view.fresh = true; }), true), button('Give up', then(() => g.stopDrill(s))))];
 }
 
+/** Tells the table who the news made miss this turn. */
+const missedNote = () => s.missed.length > 0 && h('p', { class: 'note' }, `${s.missed.map((p) => s.players[p].name).join(', ')} had to miss a go.`);
+
+/** Everything the news has changed, so nobody has to remember it. */
+function conditions() {
+  const parks = Object.keys(s.parks).length;
+  return [
+    s.embargo && h('p', { class: 'note warn' }, 'Oil embargo: this turn you may also drill in cities, parks and reservations you own.'),
+    s.banned && h('p', { class: 'note' }, `Drilling is banned on this terrain: ${TERRAIN[s.banned].name.toLowerCase()}.`),
+    h('table', { class: 'sheet' }, h('tbody', {},
+      row('Interest on debt', percent(s.interest)),
+      row('Tax on royalties', percent(s.tax)),
+      s.surveyExtra > 0 && row('Extra per survey', money(s.surveyExtra)),
+      s.drillExtra > 0 && row('Extra per rig', money(s.drillExtra)),
+      parks > 0 && row('Parks and reservations', `${parks}, striped on the map`))),
+  ];
+}
+
 function legend() {
   return h('details', { class: 'push', open: window.innerHeight > 760 }, h('summary', {}, 'Map key'),
     h('div', { class: 'key' }, LAND.map((color, t) => t > 0 && h('span', {}, h('i', { style: { background: color } }), TERRAIN[t].name))),
@@ -377,7 +405,7 @@ function legend() {
 
 function reportScreen() {
   const order = s.players.map((_, p) => p).sort((a, b) => g.netWorth(s.players[b]) - g.netWorth(s.players[a]));
-  return [h('h2', {}, `Turn ${s.turn} results`),
+  return [h('h2', {}, `Turn ${s.turn} results`), missedNote(),
     order.map((p) => {
       const r = s.report[p];
       return h('details', { class: 'standing', open: s.players.length <= 2 },
@@ -389,7 +417,8 @@ function reportScreen() {
           r.interest > 0 && row('Interest on debt', money(-r.interest)),
           r.earned > 0 && row('Land sold', money(r.earned)),
           r.spent > 0 && row('Spent this turn', money(-r.spent)),
-          row('Cash', h('span', { class: r.cash < 0 ? 'bad' : null }, money(r.cash)), 'total'))));
+          row('Cash', h('span', { class: r.cash < 0 ? 'bad' : null }, money(r.cash)), 'total'))),
+        s.records[p] && h('p', { class: 'note' }, `On record for ${n.MARKS[s.records[p]]}.${s.underInvestigation === p ? ' Under investigation.' : ''}`));
     }),
     button(s.winner ? 'See who won' : 'Next', then(() => g.leaveReport(s)), true)];
 }
@@ -403,15 +432,27 @@ function dryScreen() {
       h('p', {}, `One of your ${TERRAIN[next.terrain].name.toLowerCase()} wells has failed. Choose which one to close, here or on the board.`),
       h('div', { class: 'row' }, choices.map((i) => button(`${place(i)}${s.sites[i].wells > 1 ? ' (gusher)' : ''}`, () => choose(i))))];
   }
-  return [h('h2', {}, 'Wells run dry'), log, button('Next turn', then(() => g.nextTurn(s)), true)];
+  return [h('h2', {}, 'Wells run dry'), log, button('Next', then(() => g.leaveDry(s)), true)];
+}
+
+function newsScreen() {
+  const { news } = s;
+  say([news.title, ...news.text].join('. '));
+  return [h('div', { class: 'masthead' }, h('span', {}, PAPER_TITLE), h('span', { class: 'num' }, `Turn ${s.turn}`)),
+    h('h2', {}, news.title),
+    news.player !== null && who(news.player),
+    news.text.map((line) => h('p', {}, line)),
+    news.choices && h('div', { class: 'answers' }, news.choices.map((c, k) => h('button', { type: 'button', class: 'btn', onclick: then(() => n.answerNews(s, k)) }, c.label, h('small', {}, c.hint)))),
+    !news.choices && !news.pick && button(s.winner ? 'See who won' : 'Turn the page', then(() => n.leaveNews(s)), true)];
 }
 
 function overScreen() {
   const order = s.players.map((_, p) => p).sort((a, b) => g.netWorth(s.players[b]) - g.netWorth(s.players[a]));
   const win = s.winner.player;
-  const title = win === null ? 'Out of time' : `${s.players[win].name} wins`;
+  const title = s.winner.seized ? 'Congress owns it all now' : win === null ? 'Out of time' : `${s.players[win].name} wins`;
   say(title);
   return [h('h2', { style: { 'font-size': '40px' } }, title),
+    s.winner.seized && h('p', {}, `The industry was seized, so the game ends here. ${s.players[win].name} was ahead and wins.`),
     h('p', {}, win === null ? `Neither company reached ${money(s.goal)}.` : `Net worth: ${money(g.netWorth(s.players[win]))} after ${plural(s.turn, 'turn')}.`),
     h('table', { class: 'sheet' }, h('tbody', {}, order.map((p) => row(h('span', { class: 'who' }, badge(p), s.players[p].name), money(g.netWorth(s.players[p])))))),
     button('New game', setup, true)];

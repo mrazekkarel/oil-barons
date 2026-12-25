@@ -14,3 +14,11 @@ const WET = ['a surprised octopus garden', 'a sunken rowing boat', 'an old ship\
 const FROZEN = ['ancient blue ice', 'a perfectly preserved mitten', 'frozen gravel', 'a bubble of prehistoric air', 'ice, beneath which is more ice',
   'a lost sled'];
 export const FINDS = { dry: DRY, wet: WET, frozen: FROZEN };
+
+export const PRESIDENTS = ['Harriet Bloom', 'Otis Fairweather', 'Lionel Crabbe', 'Augusta Penn', 'Rufus Tilley', 'Marguerite Stone',
+  'Chester Pike', 'Odessa Quinn', 'Wendell Marsh', 'Ida Longbottom', 'Barnaby Hale', 'Cordelia Voss', 'Homer Applegate', 'Dot Merriweather'];
+export const COUNTRIES = ['Norrland', 'Petrovia', 'San Aurelio', 'the Republic of Quell', 'Upper Drovia', 'the Sultanate of Omber', 'Costa Brea', 'Vastland'];
+export const QUIPS = ['about as useful as a chocolate drill bit', 'the best idea since the wheel', 'a matter for my hairdresser', 'perfectly normal',
+  'somebody else\'s fault', 'good for the country and bad for my golf', 'a storm in an oil can', 'overdue by a century', 'very exciting, whatever it is',
+  'proof that the system works', 'a slippery slope', 'nothing a parade can\'t fix'];
+export const STORMS = ['Agnes', 'Boris', 'Clementine', 'Duncan', 'Esther', 'Fergus', 'Gladys', 'Hector', 'Ingrid', 'Jasper', 'Lorna', 'Magnus'];

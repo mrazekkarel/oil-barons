@@ -3,36 +3,7 @@ import assert from 'node:assert/strict';
 import * as g from '../src/engine/game.js';
 import { SIZE, neighbours4, at } from '../src/engine/map.js';
 import { TERRAIN, CITY, ICE, PLAINS } from '../src/engine/terrain.js';
-import { rint } from '../src/engine/rng.js';
-
-const game = (more = {}) => g.newGame({ names: ['Ada', 'Ben', 'Cy'], mode: 'timed', turns: 15, seed: 7, ...more });
-
-function toField(s) {
-  while (s.phase === 'auction') {
-    if (s.auction.stage === 'offer') g.openAuction(s);
-    if (s.auction.stage === 'bidding') g.auctionTick(s);
-    else g.leaveAuction(s);
-  }
-}
-const openSquares = (s) => s.sites.map((_, i) => i).filter((i) => !g.blocked(s, i));
-
-function playTurn(s) {
-  toField(s);
-  while (s.phase === 'field') {
-    const spots = openSquares(s);
-    if (spots.length) {
-      const i = spots[rint(s, spots.length)];
-      g.survey(s, i);
-      g.startDrill(s, i, g.siteSheet(s, i).maxDepth);
-    }
-    g.endGo(s);
-  }
-  g.leaveReport(s);
-  while (s.phase === 'dry') {
-    if (s.dryQueue.length) g.chooseDry(s, g.dryChoices(s, s.dryQueue[0])[0]);
-    else g.nextTurn(s);
-  }
-}
+import { game, toField, openSquares, playTurn } from './helpers.js';
 
 test('maps hold every terrain, and parcels are joined up', () => {
   for (let seed = 1; seed <= 40; seed++) {
@@ -250,7 +221,7 @@ test('whole games finish for 1 to 8 companies without bad numbers', () => {
     const solo = n === 1;
     const names = Array.from({ length: solo ? 2 : n }, (_, k) => `P${k + 1}`);
     const s = g.newGame({ names, mode: solo ? 'solo' : 'timed', turns: 20, skill: 3, seed, quick: seed % 3 === 0, citiesOpen: seed % 2 === 0 });
-    for (let k = 0; k < 40 && s.phase !== 'over'; k++) playTurn(s);
+    for (let k = 0; k < 60 && s.phase !== 'over'; k++) playTurn(s);
     assert.equal(s.phase, 'over');
     s.players.forEach((p) => { assert.ok(Number.isInteger(p.cash)); assert.ok(Number.isInteger(p.intrinsic)); });
   }

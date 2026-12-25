@@ -193,6 +193,20 @@ One event per turn. There is always a 0.8% chance of wealth redistribution first
 - **Trial:** choose a defense with a 93%, 66%, 33% or 22% chance of winning, dearest first, or defend yourself at random odds. Bribing the judge or calling in organized crime usually works but leaves a new mark.
 - **Wealth redistribution:** $50,000 × turn + up to $1 million moves from the richest to everyone, from the richest to the poorest, or from everyone to the poorest.
 
+### How the remake handles events
+
+**Decisions**, mostly where the original relied on the paper board or left something odd:
+- **Free parcel:** if the random square is on land that is owned or closed, we draw again until we find open land. Land held by rival companies counts as owned.
+- **Accidents and disasters:** a random spot is drawn, then one of the wells in a wide strip around it is hit. With no wells there, nothing happens. The kind of disaster follows the terrain of the well, and wells in the south-east get hurricanes.
+- **Repeats:** after a fire, a blowout or a seepage there is a 5% chance that the same thing happens again straight away.
+- **Records:** bribery leaves a mark too. Marks are shown in the turn results, since everyone shares one screen.
+- **Failed bribe:** if the safety inspector runs off with the money, the repairs still have to be paid.
+- **Waste:** two near-identical waste dilemmas are one story here, drawn twice as often. The price shown is the price charged.
+- **Extra turns:** Congress can only extend timed games, not solo ones.
+- **Price of a barrel:** starts at $25 and moves with the royalties. It is there to show the trend and changes nothing by itself.
+- **Seized industry:** the game ends and the company with the highest net worth wins.
+- **Missed turns:** a company that misses its turn can still bid at the auction.
+
 ## Game modes
 
 - **Classic:** everything above.
