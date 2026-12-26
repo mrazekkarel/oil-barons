@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as g from '../src/engine/game.js';
 import * as n from '../src/engine/events.js';
 import { rint } from '../src/engine/rng.js';
-import { Room, onMove, pageTurn } from '../src/online/room.js';
+import { Room } from '../src/online/room.js';
+import { onMove, pageTurn } from '../src/engine/moves.js';
 import { publicView, Differ, applyPatch } from '../src/online/view.js';
 import { openSquares } from './helpers.js';
 

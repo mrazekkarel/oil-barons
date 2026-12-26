@@ -135,8 +135,8 @@ function makePools(s, richness) {
 }
 
 /** What a survey reads in a game with hidden pools, from 0 to 1. */
-export function poolReading(s, i) {
-  const [x, y] = xy(i), e = s.surveyError;
+export function poolReading(s, i, e) {
+  const [x, y] = xy(i);
   let near = 0;
   for (let dy = -3; dy <= 3; dy++) {
     for (let dx = -3; dx <= 3; dx++) {

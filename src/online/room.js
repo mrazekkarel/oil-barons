@@ -2,34 +2,21 @@
 // what, and the votes that turn a page. It knows nothing about the network or
 // the screen. See "Online play" in docs/rules.md.
 import * as g from '../engine/game.js';
-import * as n from '../engine/events.js';
-import { SIZE } from '../engine/map.js';
+import { MOVES, onMove, pageTurn } from '../engine/moves.js';
+import { BOT_LEVELS, BOT_NAMES, auctionBeat, botMove, botOffer, botRefuses, isBot } from '../engine/bot.js';
+import { SPECIALTIES } from '../engine/perks.js';
 
 export const HOST = 0; // the host always has the first seat
 export const HAND_TIME = 20_000; // how long the clock stops for someone who wants to bid
 const BEAT = 600, CALL = 2000; // milliseconds between steps of an auction; calls are slow, so slow lines can still bid
 const MAX_DEALS = 20;
+const THINK = 900, LOOK = 3200; // how long a computer player takes to move, and longer when there is a drill to watch
+export const CHAT_LENGTH = 200;
+const CHAT_KEPT = 50, CHAT_BURST = 6, CHAT_SPAN = 10_000; // at most 6 messages from one player in 10 seconds
 
 const index = (v, size) => Number.isInteger(v) && v >= 0 && v < size;
-export const cleanName = (name) => String(name ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 20).trim();
-
-/** Pages with nothing to decide. They turn once everyone has read them. */
-export function pageTurn(s) {
-  if (s.phase === 'auction' && ['none', 'sold'].includes(s.auction?.stage)) return g.leaveAuction;
-  if (s.phase === 'report') return g.leaveReport;
-  if (s.phase === 'dry' && !s.dryQueue.length) return g.leaveDry;
-  if (s.phase === 'news' && !s.news.choices && !s.news.pick) return n.leaveNews;
-  return null;
-}
-
-/** The one company that has to make the next move, or null if it is up to everyone. */
-export function onMove(s) {
-  if (s.phase === 'field') return s.current;
-  if (s.phase === 'dry' && s.dryQueue.length) return s.dryQueue[0].player;
-  if (s.phase === 'news' && (s.news.choices || s.news.pick)) return s.news.player;
-  if (s.phase === 'auction' && s.auction?.stage === 'offer') return s.auction.seller;
-  return null;
-}
+const cleanText = (text, most) => [...String(text ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim()].slice(0, most).join('').trim();
+export const cleanName = (name) => cleanText(String(name ?? '').replace(/\p{C}+/gu, ' '), 20);
 
 // What makes one page of the game different from the next. Compared by identity.
 const page = (s) => (s ? [s.phase, s.turn, s.current, s.auction, s.auction?.stage, s.drill, s.news, s.missed, s.dryQueue.length] : []);
@@ -37,16 +24,19 @@ const page = (s) => (s ? [s.phase, s.turn, s.current, s.auction, s.auction?.stag
 export class Room {
   constructor(options, saved = null) {
     this.options = options; // for newGame, without the names
-    this.seats = (saved?.seats ?? []).map((seat) => ({ ...seat, online: false, away: false }));
+    this.seats = (saved?.seats ?? []).map((seat) => ({ ...seat, online: Boolean(seat.bot), away: false }));
     this.s = saved?.s ?? null;
     this.step = 1; // goes up with every page, so that a late click can't act on the next one
     this.clear();
     this.deals = [];
     this.dealId = 0;
+    this.offered = 0; // the last turn in which a computer player could offer a deal
+    this.chat = [];
+    this.chatId = 0;
   }
 
   save() {
-    return { options: this.options, seats: this.seats.map(({ name, token }) => ({ name, token })), s: this.s };
+    return { options: this.options, seats: this.seats.map(({ name, token, bot, specialty }) => ({ name, token, bot, specialty })), s: this.s };
   }
 
   clear() {
@@ -76,6 +66,35 @@ export class Room {
     return seat;
   }
 
+  /** Before the start, the host can give free seats to the computer. */
+  addBot(level) {
+    if (this.s || this.seats.length >= g.MAX_PLAYERS || !BOT_LEVELS.includes(level)) return;
+    const taken = this.seats.map((seat) => seat.name.toLowerCase());
+    const name = BOT_NAMES.find((one) => !taken.includes(one.toLowerCase())) ?? this.freeName();
+    this.seats.push({ token: `computer-${Math.random()}`, name, bot: level, online: true, away: false });
+  }
+
+  removeBot(p) {
+    if (!this.s && this.seats[p]?.bot) this.seats.splice(p, 1);
+  }
+
+  /** Before the start, everyone picks a specialty for their own company. Anything unknown means a random one. */
+  choose(by, specialty) {
+    if (!this.s && this.seats[by] && !this.seats[by].bot) this.seats[by].specialty = Object.hasOwn(SPECIALTIES, specialty ?? '') ? specialty : null;
+  }
+
+  /** Someone says something. Returns the message for everyone, or null if there is nothing to pass on. */
+  say(by, words) {
+    const text = cleanText(typeof words === 'string' ? words : '', CHAT_LENGTH), seat = this.seats[by], now = Date.now();
+    if (!seat || !text) return null;
+    seat.said = (seat.said ?? []).filter((at) => now - at < CHAT_SPAN);
+    if (seat.said.length >= CHAT_BURST) return null;
+    seat.said.push(now);
+    const line = { id: ++this.chatId, by, name: seat.name, text };
+    this.chat = [...this.chat, line].slice(-CHAT_KEPT);
+    return line;
+  }
+
   freeName() {
     for (let k = this.seats.length + 1; ; k++) if (!this.seats.some((seat) => seat.name === `Company ${k}`)) return `Company ${k}`;
   }
@@ -92,7 +111,8 @@ export class Room {
 
   start(seed) {
     if (this.s || this.seats.length < 2) return;
-    this.s = g.newGame({ ...this.options, names: this.seats.map((seat) => seat.name), seed });
+    this.s = g.newGame({ ...this.options, names: this.seats.map((seat) => seat.name), bots: this.seats.map((seat) => seat.bot ?? null), specialtyPicks: this.seats.map((seat) => seat.specialty), seed });
+    this.offered = 0;
     this.turned();
   }
 
@@ -113,6 +133,10 @@ export class Room {
     this.step++;
     this.clear();
     this.deals = this.deals.filter((d) => this.s?.phase === 'auction' && this.s.owners[d.parcel] === d.from);
+    if (this.s?.phase !== 'auction' || this.offered === this.s.turn) return;
+    this.offered = this.s.turn;
+    const offer = botOffer(this.s);
+    if (offer) this.deals.push({ id: ++this.dealId, ...offer });
   }
 
   /** Runs a change to the game, and notices when that brings up a new page. */
@@ -128,7 +152,7 @@ export class Room {
   count(now = false) {
     const { s } = this;
     if (!s) return;
-    const voters = this.seats.map((_, p) => p).filter((p) => !this.absent(p));
+    const voters = this.seats.map((_, p) => p).filter((p) => !this.absent(p) && !this.seats[p].bot);
     if (!now && !voters.every((p) => this.votes[p])) return;
     const turn = pageTurn(s);
     if (turn) return void this.change(turn);
@@ -141,13 +165,16 @@ export class Room {
   /** Milliseconds until tick() should run, or null if nothing is waiting for the clock. */
   delay() {
     if (this.hand) return Math.max(0, this.hand.until - Date.now());
+    if (this.s && isBot(this.s, onMove(this.s))) return this.s.phase === 'field' && this.s.drill ? LOOK : THINK;
     if (this.s?.phase !== 'auction' || this.s.auction?.stage !== 'bidding') return null;
     return this.s.auction.patience > 20 ? CALL : BEAT;
   }
 
   tick() {
-    if (this.hand) this.hand = null;
-    else this.change(g.auctionTick);
+    if (this.hand) { this.hand = null; return; }
+    const { s } = this, cmd = s && botMove(s);
+    if (cmd) this.change(() => MOVES[cmd.type](s, cmd));
+    else if (s) this.change(auctionBeat);
   }
 
   /**
@@ -180,7 +207,7 @@ export class Room {
         if (by === HOST && cmd.step === this.step && Object.keys(this.votes).length) this.count(true);
         return null;
       case 'away':
-        if (by === HOST && index(cmd.seat, this.seats.length) && cmd.seat !== HOST) {
+        if (by === HOST && index(cmd.seat, this.seats.length) && cmd.seat !== HOST && !this.seats[cmd.seat].bot) {
           this.seats[cmd.seat].away = true;
           if (this.hand?.player === cmd.seat) this.hand = null;
           delete this.votes[cmd.seat];
@@ -213,7 +240,9 @@ export class Room {
     if (by !== from && by !== to) return 'You can only make deals for your own company.';
     const problem = g.dealProblem(s, from, to, parcel, price);
     if (problem) return problem;
-    if (this.absent(by === from ? to : from)) return 'That player isn\'t here right now.';
+    const other = by === from ? to : from;
+    if (isBot(s, other)) return botRefuses(s, other, { from, parcel, price }) ?? g.sellLand(s, from, to, parcel, price);
+    if (this.absent(other)) return 'That player isn\'t here right now.';
     this.deals = this.deals.filter((d) => d.by !== by || d.parcel !== parcel || d.to !== to || d.from !== from);
     if (this.deals.length >= MAX_DEALS) return 'Too many offers are open already.';
     this.deals.push({ id: ++this.dealId, by, from, to, parcel, price });
@@ -237,28 +266,11 @@ export class Room {
   info() {
     return {
       step: this.step,
-      seats: this.seats.map(({ name, online, away }) => ({ name, online, away })),
+      seats: this.seats.map(({ name, online, away, bot, specialty }) => ({ name, online, away, bot: bot ?? null, specialty: specialty ?? null })),
       votes: Object.keys(this.votes).map(Number),
       hand: this.hand?.player ?? null,
       deals: this.deals,
+      specialties: Boolean(this.options?.specialties),
     };
   }
 }
-
-/** Moves that belong to one company: the one that onMove() names. */
-const MOVES = {
-  sell: (s, { yes }) => {
-    if (s.auction?.stage !== 'offer') return;
-    if (yes === true) g.openAuction(s);
-    else g.offerParcel(s);
-  },
-  open: (s, { i }) => { if (s.phase === 'field' && !s.drill && index(i, SIZE) && !g.blocked(s, i)) g.siteSheet(s, i); },
-  survey: (s, { i }) => { if (index(i, SIZE)) g.survey(s, i); },
-  drill: (s, { i, depth }) => { if (index(i, SIZE) && Number.isFinite(depth)) g.startDrill(s, i, depth); },
-  deeper: (s, { depth }) => { if (Number.isFinite(depth)) g.drillDeeper(s, depth); },
-  stop: (s) => g.stopDrill(s),
-  endGo: (s) => g.endGo(s),
-  dry: (s, { i }) => { if (index(i, SIZE)) g.chooseDry(s, i); },
-  answer: (s, { k }) => { if (s.phase === 'news' && index(k, s.news.choices?.length ?? 0)) n.answerNews(s, k); },
-  pick: (s, { i }) => { if (index(i, SIZE)) n.pickSquare(s, i); },
-};

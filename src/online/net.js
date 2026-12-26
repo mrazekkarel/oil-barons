@@ -6,6 +6,7 @@
 // hostGame() and joinGame() both return a session: { isHost, code, act, leave }.
 // What happens is reported through the "on" functions:
 //   update({ you, info, patch, summary })  something changed; patch is null in the lobby
+//   chat(lines, fresh)                     messages from players; fresh is false for what was said before we came
 //   problem(text)                          the last move wasn't allowed
 //   status(text or null)                   trouble with the connection, or none
 //   end(text)                              the session is over for good
@@ -16,7 +17,7 @@ import { listen, call, Line } from './relay.js';
 
 const PREFIX = 'oil-barons-remake-';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // no I, L or O, which look like other things
-const PROTOCOL = 1; // goes up when old and new versions of the game can't play together
+const PROTOCOL = 2; // goes up when old and new versions of the game can't play together
 const PING = 4000, SILENCE = 16_000, PATIENCE = 25_000;
 const DETOUR = 4000; // how long a direct line may take before we also try the detour
 const MAX_MESSAGE = 4000; // characters; a player never has more to say than this
@@ -51,7 +52,13 @@ export function hostGame({ options, name, saved, summary, on, onSave }) {
   const lines = new Map(); // connection: { seat, heard }
   let code = saved?.code ?? randomCode(), peer = null, closed = false, timer = null, retry = null, clashes = 0, relay = null, reachable = false, differ = new Differ();
   const table = saved?.summary ?? summary;
-  const session = { isHost: true, get code() { return code; }, act, leave, start: () => { room.start(); sync(); }, again: () => { room.again(); differ = new Differ(); sync(); } };
+  const session = { isHost: true, get code() { return code; }, act, leave,
+    say: (text) => pass(room.say(HOST, text)),
+    addBot: (level) => { room.addBot(level); sync(); },
+    removeBot: (p) => { room.removeBot(p); sync(); },
+    choose: (id) => { room.choose(HOST, id); sync(); },
+    start: () => { room.start(); sync(); },
+    again: () => { room.again(); differ = new Differ(); sync(); } };
 
   /** Tells everyone what is new, saves, and winds the clock for the next step. */
   function sync(fresh = null) {
@@ -70,6 +77,13 @@ export function hostGame({ options, name, saved, summary, on, onSave }) {
     const problem = room.act(HOST, cmd);
     sync();
     if (problem) on.problem(problem);
+  }
+
+  /** Hands a chat message to everyone. It doesn't touch the game, so nothing else is sent along. */
+  function pass(line) {
+    if (closed || !line) return;
+    for (const [conn, { seat }] of lines) if (seat) send(conn, { t: 'chat', lines: [line], fresh: true });
+    on.chat([line], true);
   }
 
   function drop(conn) {
@@ -96,6 +110,11 @@ export function hostGame({ options, name, saved, summary, on, onSave }) {
       // The same player on a new line: the old one is dead, or a forgotten tab.
       for (const [other, l] of lines) if (other !== conn && l.seat === seat) { send(other, { t: 'no', why: 'You opened this game somewhere else.' }); lines.delete(other); setTimeout(() => other.close(), 1000); }
       sync(conn);
+      if (room.chat.length) send(conn, { t: 'chat', lines: room.chat, fresh: false });
+    } else if (m?.t === 'say' && line.seat) pass(room.say(room.seats.indexOf(line.seat), m.text));
+    else if (m?.t === 'choose' && line.seat) {
+      room.choose(room.seats.indexOf(line.seat), m.id);
+      sync();
     } else if (m?.t === 'act' && line.seat) {
       const problem = room.act(room.seats.indexOf(line.seat), m.cmd);
       sync();
@@ -184,7 +203,10 @@ export function hostGame({ options, name, saved, summary, on, onSave }) {
 export function joinGame({ code, name, token, on }) {
   let peer = null, conn = null, closed = false, joined = false, timer = null, tries = 0, heard = 0;
   let detour = null, stopRelay = null, relayed = false; // relayed: the detour was what worked last time
-  const session = { isHost: false, code, act: (cmd) => { if (conn?.open) send(conn, { t: 'act', cmd }); }, leave };
+  const session = { isHost: false, code, leave,
+    act: (cmd) => { if (conn?.open) send(conn, { t: 'act', cmd }); },
+    say: (text) => { if (conn?.open) send(conn, { t: 'say', text }); },
+    choose: (id) => { if (conn?.open) send(conn, { t: 'choose', id }); } };
 
   function connect() {
     if (closed) return;
@@ -233,7 +255,8 @@ export function joinGame({ code, name, token, on }) {
       joined = true;
       tries = 0;
       on.update(m);
-    } else if (m?.t === 'no') end(m.why);
+    } else if (m?.t === 'chat') on.chat(m.lines, m.fresh);
+    else if (m?.t === 'no') end(m.why);
     else if (m?.t === 'problem') on.problem(m.text);
     else if (m?.t === 'pause') fail('');
   }

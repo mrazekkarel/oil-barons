@@ -8,6 +8,7 @@ import { TERRAIN, BRUSH, COAST, CITY, DESERT, FOREST, ICE, JUNGLE, LAKE, MOUNTAI
 import { H, SIZE, at, xy } from './map.js';
 import { netWorth, pay, receive, wellsByTerrain, parcelSquares, usable, best, loseWell } from './core.js';
 import { nextTurn } from './game.js';
+import { upkeepShare } from './perks.js';
 import { PRESIDENTS, COUNTRIES, QUIPS, STORMS } from './names.js';
 
 const usd = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -36,8 +37,9 @@ export function newNewsState(s) {
 
 // ------------------------------------------------------------- the pages
 
+// "scene" names what the board shows on the page's squares: fire, blowout, slick, hurricane, quake or storm.
 const page = (s, title, text, more = {}) => {
-  s.news = { id: null, title, text: [text].flat(), player: null, squares: [], choices: null, pick: null, ...more };
+  s.news = { id: null, title, text: [text].flat(), player: null, squares: [], choices: null, pick: null, scene: null, ...more };
 };
 const anyone = (s) => rint(s, s.players.length);
 const name = (s, p) => s.players[p].name;
@@ -158,7 +160,8 @@ function interest(s) {
 function movePrices(s, by, title, text) {
   s.payoff = s.payoff.map((v) => (v ? Math.max(10, Math.floor(v * by)) : v));
   s.barrel = Math.max(1, Math.round(s.barrel * by * 100) / 100);
-  page(s, title, [...text, `A barrel now sells for ${usd(s.barrel)}. Royalties ${by >= 1 ? 'rise' : 'fall'} by ${percent(Math.abs(by - 1))} from now on.`]);
+  const now = Math.max(0.01, Math.round(s.barrel * s.swing * 100) / 100);
+  page(s, title, [...text, `A barrel now sells for ${usd(now)}. Royalties ${by >= 1 ? 'rise' : 'fall'} by ${percent(Math.abs(by - 1))} from now on.`]);
 }
 
 function prices(s) {
@@ -245,7 +248,7 @@ function congress(s) {
 
 const outcome = {
   repair(s, i) {
-    const cost = upTo(s, 25_000, 15_000 * s.terrain[i]);
+    const cost = Math.round(upTo(s, 25_000, 15_000 * s.terrain[i]) * upkeepShare(s.players[s.sites[i].player]));
     pay(s.players[s.sites[i].player], cost);
     return `The well at ${where(i)} is damaged. Repairs cost ${name(s, s.sites[i].player)} ${usd(cost)}.`;
   },
@@ -275,12 +278,12 @@ function disaster(s) {
   const i = unluckyWell(s);
   if (i === null) {
     const spot = rint(s, SIZE);
-    return page(s, 'Tornado!', s.sites[spot].status === 'well' ? strikeWell(s, spot) : `It touched down at ${where(spot)} and hit nothing but a mailbox.`, { squares: [spot] });
+    return page(s, 'Tornado!', s.sites[spot].status === 'well' ? strikeWell(s, spot) : `It touched down at ${where(spot)} and hit nothing but a mailbox.`, { squares: [spot], scene: 'storm' });
   }
   const [x, y] = xy(i);
   if (x >= 39 && y >= 22) return hurricane(s);
   const player = s.sites[i].player;
-  return page(s, `${WEATHER[s.terrain[i]]}!`, strikeWell(s, i), { player, squares: [i] });
+  return page(s, `${WEATHER[s.terrain[i]]}!`, strikeWell(s, i), { player, squares: [i], scene: s.terrain[i] === BRUSH || s.terrain[i] === FOREST ? 'fire' : s.terrain[i] === MOUNTAIN ? 'quake' : 'storm' });
 }
 
 function hurricane(s) {
@@ -294,7 +297,7 @@ function hurricane(s) {
     if (way !== 1) x--;
     if (way !== 0) y--;
   }
-  page(s, `${storm} comes ashore`, [`${storm} arrived at ${where(path[0])} and blew itself out at ${where(path.at(-1))}.`, ...(text.length ? text : ['No wells were hit.'])], { squares: path });
+  page(s, `${storm} comes ashore`, [`${storm} arrived at ${where(path[0])} and blew itself out at ${where(path.at(-1))}.`, ...(text.length ? text : ['No wells were hit.'])], { squares: path, scene: 'hurricane' });
 }
 
 const CREWS = [
@@ -308,7 +311,7 @@ function accident(s, kind) {
   if (i === null) return page(s, 'A safe week in the oil fields', 'No accidents to report. Well done, everyone.');
   const player = s.sites[i].player, blowout = kind === 'blowout';
   return page(s, blowout ? 'Blowout!' : 'Well on fire!', [`${blowout ? 'Oil is spraying out of' : 'Flames are pouring from'} ${name(s, player)}'s well at ${where(i)}.`, 'What do you want to do?'], {
-    id: 'accident', kind, player, squares: [i],
+    id: 'accident', kind, scene: kind, player, squares: [i],
     choices: [...CREWS.map((c) => ({ id: c.id, label: c.label, hint: `Works ${percent(c.win)} of the time, ${upToText(s, c.base, c.perTurn)}` })),
       { id: 'self', label: 'Do it yourself', hint: 'Free, and anyone\'s guess' }, { id: 'ignore', label: 'Leave it', hint: 'You lose the well, and people will talk' }],
   });
@@ -339,7 +342,7 @@ function slick(s, player, i, before) {
   const sea = [OCEAN, ARCTIC].includes(s.terrain[i]);
   const cost = sea ? upTo(s, 500_000, 125_000) : upTo(s, 5000, 25_000);
   page(s, sea ? 'A huge oil slick' : 'An oil slick', [...before, `Oil has spread across the water around ${where(i)}.`], {
-    id: 'slick', player, squares: [i], sea, cost,
+    id: 'slick', scene: 'slick', player, squares: [i], sea, cost,
     choices: [{ id: 'clean', label: 'Clean it up', hint: `Costs ${usd(cost)}` }, { id: 'ignore', label: 'Look the other way', hint: 'Free, but you will probably be hauled to court' }],
   });
 }
@@ -361,7 +364,7 @@ function maintenance(s) {
   const all = rnd(s) <= 0.55, one = anyone(s), text = [`The yearly service costs ${usd(each)} per well.`];
   s.players.forEach((player, p) => {
     if (!all && p !== one) return;
-    const wells = wellsByTerrain(s, p).reduce((a, b) => a + b, 0), cost = wells ? wells * each : none;
+    const wells = wellsByTerrain(s, p).reduce((a, b) => a + b, 0), cost = wells ? Math.round(wells * each * upkeepShare(player)) : none;
     pay(player, cost);
     text.push(wells ? `${player.name} pays ${usd(cost)} for ${wells} well${wells > 1 ? 's' : ''}.` : `${player.name} has no wells, and pays ${usd(cost)} for the visit.`);
   });

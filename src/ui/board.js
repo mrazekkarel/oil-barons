@@ -1,5 +1,5 @@
-// Draws the board. The map itself is painted once per size and kept; land
-// ownership, wells and the cursor go on top each time.
+// Draws the board. The map itself is painted once per size and zoom, and kept;
+// land ownership, wells and the cursor go on top each time.
 import { W, H, at, xy } from '../engine/map.js';
 import { isRival } from '../engine/game.js';
 
@@ -7,6 +7,8 @@ import { isRival } from '../engine/game.js';
 export const COLORS = ['#d8412f', '#1f5fbf', '#038638', '#a904a9', '#863a27', '#ef0692', '#647811', '#3788be'];
 export const LAND = [null, '#ecd49c', '#d3df9f', '#bcc283', '#f4f8fa', '#7db7d8', '#f5e6bd', '#86b182', '#b9ada1',
   '#5b9a6c', '#929f80', '#a8cfe2', '#cfe2ec', '#d5d0da'];
+
+const MAX_ZOOM = 6;
 
 const jitter = (i, n) => { const v = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return v - Math.floor(v); };
 
@@ -66,33 +68,80 @@ export class Board {
     this.marked = null; // squares to choose from
     this.focus = null; // parcel on offer
     this.glow = null; // squares in the news
+    this.zoom = 1;
+    this.left = this.top = 0; // how far the view has moved over the map, in CSS pixels
+    this.onView = null; // called after every change of zoom, place or size
   }
 
   /** Fits the board to a box, in CSS pixels. */
   resize(state, width, height) {
-    const cell = Math.max(6, Math.floor(Math.min(width / W, height / H) * 4) / 4);
-    const ratio = window.devicePixelRatio || 1;
-    this.cell = cell;
+    const fit = Math.max(6, Math.floor(Math.min(width / W, height / H) * 4) / 4), ratio = window.devicePixelRatio || 1;
+    const middle = this.fit ? [this.left / this.cell, this.top / this.cell] : [0, 0];
+    this.fit = fit;
     this.ratio = ratio;
+    this.cell = fit * this.zoom;
+    [this.left, this.top] = middle.map((v) => v * this.cell);
     for (const c of [this.canvas, this.base]) {
-      c.width = Math.round(W * cell * ratio);
-      c.height = Math.round(H * cell * ratio);
+      c.width = Math.round(W * fit * ratio);
+      c.height = Math.round(H * fit * ratio);
     }
-    this.canvas.style.width = `${W * cell}px`;
-    this.canvas.style.height = `${H * cell}px`;
+    this.canvas.style.width = `${W * fit}px`;
+    this.canvas.style.height = `${H * fit}px`;
+    this.look(state);
+  }
+
+  /** Repaints everything after the view has changed, and keeps it on the map. */
+  look(state) {
+    const spare = (squares) => squares * (this.cell - this.fit);
+    this.left = Math.min(spare(W), Math.max(0, this.left));
+    this.top = Math.min(spare(H), Math.max(0, this.top));
     this.paintBase(state);
     this.draw(state);
+    this.onView?.();
+  }
+
+  /** Zooms in or out while the point under x, y (CSS pixels on the canvas) stays where it is. */
+  zoomTo(state, zoom, x = (W * this.fit) / 2, y = (H * this.fit) / 2) {
+    const next = Math.min(MAX_ZOOM, Math.max(1, zoom)), by = next / this.zoom;
+    if (by === 1) return;
+    this.left = (this.left + x) * by - x;
+    this.top = (this.top + y) * by - y;
+    this.zoom = next;
+    this.cell = this.fit * next;
+    this.look(state);
+  }
+
+  pan(state, dx, dy) {
+    this.left += dx;
+    this.top += dy;
+    this.look(state);
+  }
+
+  /** Moves the view just far enough to show a square. */
+  reveal(state, i) {
+    const u = this.cell, [x, y] = xy(i), wide = W * this.fit, high = H * this.fit;
+    const left = Math.min(x * u - u, Math.max((x + 2) * u - wide, this.left)), top = Math.min(y * u - u, Math.max((y + 2) * u - high, this.top));
+    if (this.zoom > 1 && (left !== this.left || top !== this.top)) { Object.assign(this, { left, top }); this.look(state); }
+  }
+
+  /** Points the drawing at the part of the map that is in view. */
+  frame(c) { c.setTransform(this.ratio, 0, 0, this.ratio, -Math.round(this.left * this.ratio), -Math.round(this.top * this.ratio)); }
+
+  inView(x, y) {
+    const u = this.cell, l = x * u - this.left, t = y * u - this.top;
+    return l > -u && t > -u && l < W * this.fit && t < H * this.fit;
   }
 
   paintBase(s) {
     const c = this.base.getContext('2d'), u = this.cell;
-    c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-    s.terrain.forEach((t, i) => {
+    this.frame(c);
+    const seen = s.terrain.map((_, i) => i).filter((i) => this.inView(...xy(i)));
+    seen.forEach((i) => {
       const [x, y] = xy(i);
-      c.fillStyle = LAND[t];
+      c.fillStyle = LAND[s.terrain[i]];
       c.fillRect(x * u, y * u, u + 0.5, u + 0.5);
     });
-    s.terrain.forEach((t, i) => { const [x, y] = xy(i); glyph(c, t, x * u, y * u, u, i); });
+    seen.forEach((i) => { const [x, y] = xy(i); glyph(c, s.terrain[i], x * u, y * u, u, i); });
     c.strokeStyle = 'rgba(23,35,59,.28)';
     c.lineWidth = 0.75;
     this.edges(c, (i, j) => s.parcel[i] !== s.parcel[j]);
@@ -136,7 +185,8 @@ export class Board {
     const c = this.canvas.getContext('2d'), u = this.cell;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.drawImage(this.base, 0, 0);
-    c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    this.frame(c);
+    this.shown = s;
     c.lineCap = 'round';
     const ownerAt = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? null : s.owners[s.parcel[at(x, y)]]);
 
@@ -227,6 +277,7 @@ export class Board {
       c.fillRect(l, t, u, u);
       c.strokeStyle = '#fff';
       c.lineWidth = Math.max(1, u * 0.1);
+      if (this.alive) return; // the moving layer draws the pumps
       const tower = (cx, w) => {
         c.beginPath();
         c.moveTo(cx - w, t + u * 0.86); c.lineTo(cx, t + u * 0.14); c.lineTo(cx + w, t + u * 0.86);
@@ -249,7 +300,12 @@ export class Board {
 
   squareAt(event) {
     const box = this.canvas.getBoundingClientRect();
-    const x = Math.floor((event.clientX - box.left) / this.cell), y = Math.floor((event.clientY - box.top) / this.cell);
+    return this.squareNear(event.clientX - box.left, event.clientY - box.top);
+  }
+
+  /** The square at a point on the canvas, in CSS pixels, or null. */
+  squareNear(px, py) {
+    const x = Math.floor((px + this.left) / this.cell), y = Math.floor((py + this.top) / this.cell);
     return x >= 0 && y >= 0 && x < W && y < H ? at(x, y) : null;
   }
 }
