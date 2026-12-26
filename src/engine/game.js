@@ -8,6 +8,7 @@ import { makeMap, SIZE, at, xy, inside } from './map.js';
 import { RIVAL_FIRST, RIVAL_LAST, FINDS } from './names.js';
 import { RIVAL, isRival, netWorth, thousands, bidderName, parcelSquares, usable, around, pay, receive, wellsByTerrain, closed, best, loseWell } from './core.js';
 import { startNews, newNewsState } from './events.js';
+import { drillShare, surveyShare, errorShare, upkeepShare, incomeShare, landShare, gusherOdds, gearPrice, dealSpecialties, GEAR } from './perks.js';
 
 export { isRival, netWorth, bidderName, parcelSquares, wellsByTerrain };
 
@@ -22,6 +23,8 @@ const RUIN = 1e12;
  * Everything but names and mode is optional. applySettings in modes.js lists more options.
  * @param {{names: string[], mode: 'goal'|'timed'|'solo', goal?: number, turns?: number, turnRange?: number,
  *          secret?: boolean, skill?: number, quick?: boolean, seed?: number, map?: number[], president?: string,
+ *          bots?: (null|'easy'|'normal'|'hard')[], specialties?: boolean, specialtyPicks?: string[], upgrades?: boolean, trading?: boolean,
+ *          id?: string, daily?: string,
  *          startParcels?: number, rivals?: {name?: string, style?: string}[],
  *          cash?: {kind: 'usual'|'own'|'random'|'uneven', amounts?: number[]}}} options
  */
@@ -29,18 +32,24 @@ export function newGame(options) {
   const { names, mode, quick = false } = options;
   if (names.length < (mode === 'solo' ? 2 : 1) || names.length > MAX_PLAYERS) throw new Error('Wrong number of companies');
   const s = {
-    version: 3,
+    version: 4,
+    id: options.id ?? Math.random().toString(36).slice(2, 12), // tells games apart in the records
+    daily: options.daily ?? null, // the date, if this is a daily challenge
     rng: (options.seed ?? Math.floor(Math.random() * 2 ** 32)) >>> 0,
     mode, quick,
     secret: mode !== 'solo' && Boolean(options.secret), // the goal or the last turn is kept from the players
     goal: options.goal ?? null,
     turnLimit: options.turns ?? null,
     turn: 1,
-    players: names.map((name) => ({ name, cash: 0, intrinsic: 0, spent: 0, earned: 0 })),
+    players: names.map((name, p) => ({ name, cash: 0, intrinsic: 0, spent: 0, earned: 0, ...extras(), bot: mode === 'solo' ? null : options.bots?.[p] ?? null })),
     phase: 'auction', // auction, field, report, dry, news, over
     current: 0,
     auction: null, drill: null, report: null, dryQueue: [], dryLog: [], winner: null,
     history: [], // net worth of every company after each turn
+    prices: [], // the price of a barrel in each turn
+    drillLog: [], // every well drilled: { turn, player, result }
+    specialties: Boolean(options.specialties), upgrades: Boolean(options.upgrades), trading: Boolean(options.trading),
+    swing: 1, // how far today's oil price is from normal, when oil can be traded
   };
   if (s.secret && s.goal) s.goal = Math.floor(s.goal * (0.75 + rnd(s) * 0.5));
   if (s.secret && mode === 'timed') {
@@ -50,6 +59,7 @@ export function newGame(options) {
   applySettings(s, options);
   startCash(s, options, names.length, START_CASH).forEach((cash, p) => { s.players[p].cash = cash; });
   Object.assign(s, newNewsState(s));
+  if (s.specialties) dealSpecialties(s, options.specialtyPicks);
   if (options.president) s.president = options.president;
   const { terrain, parcel } = makeMap(s, options.map ?? null);
   s.terrain = terrain;
@@ -67,6 +77,9 @@ export function newGame(options) {
   nextAuction(s, true);
   return s;
 }
+
+/** What a company needs for the optional extras. */
+const extras = () => ({ bot: null, specialty: null, gear: {}, tank: 0, store: 0 });
 
 function makeRivals(s, chosen) {
   const first = [...RIVAL_FIRST], last = [...RIVAL_LAST];
@@ -184,7 +197,7 @@ function closeAuction(s) {
   if (a.bidder === null) return;
   s.owners[a.parcel] = a.bidder;
   if (a.seller !== null) receive(s.players[a.seller], a.price);
-  if (!isRival(a.bidder)) pay(s.players[a.bidder], a.price);
+  if (!isRival(a.bidder)) pay(s.players[a.bidder], Math.round(a.price * landShare(s.players[a.bidder])));
 }
 
 
@@ -292,9 +305,11 @@ export function siteSheet(s, i) {
   return sheet;
 }
 
-// Prices as they stand today, with any surcharges from the news.
-export const surveyCost = (s, i) => siteSheet(s, i).survey + s.surveyExtra;
-export const rigCost = (s, i) => siteSheet(s, i).rig + s.drillExtra;
+// Prices as they stand today for the company whose go it is, with any surcharges from the news.
+const driller = (s) => s.players[s.current];
+export const surveyCost = (s, i) => Math.round(siteSheet(s, i).survey * surveyShare(driller(s))) + s.surveyExtra;
+export const rigCost = (s, i) => Math.round(siteSheet(s, i).rig * drillShare(driller(s), s.terrain[i])) + s.drillExtra;
+export const footCost = (s, i) => Math.max(1, Math.round(siteSheet(s, i).perFoot * drillShare(driller(s), s.terrain[i])));
 
 function oilDepth(s, i) {
   const sheet = s.sites[i].sheet;
@@ -311,8 +326,10 @@ function oilDepth(s, i) {
 export function survey(s, i) {
   const site = s.sites[i];
   if (s.phase !== 'field' || s.drill || blocked(s, i) || site.status !== 'new') return null;
-  pay(s.players[s.current], surveyCost(s, i));
-  const reading = s.pools ? poolReading(s, i) : Math.min(0.96, Math.max(0, chance(s, i) + (rnd(s) * 2 - 1) * s.surveyError));
+  const cost = surveyCost(s, i), error = s.surveyError * errorShare(driller(s));
+  pay(driller(s), cost);
+  site.cost = cost;
+  const reading = s.pools ? poolReading(s, i, error) : Math.min(0.96, Math.max(0, chance(s, i) + (rnd(s) * 2 - 1) * error));
   site.survey = Math.floor(100 * reading);
   site.status = 'surveyed';
   return site.survey;
@@ -324,8 +341,9 @@ export function survey(s, i) {
  */
 export function startDrill(s, i, depth) {
   if (s.phase !== 'field' || s.drill || blocked(s, i)) return;
-  const sheet = siteSheet(s, i), player = s.players[s.current];
-  s.drill = { square: i, from: 0, depth: 0, perFoot: sheet.perFoot, spent: 0, oil: oilDepth(s, i), stage: 'waiting', find: null };
+  siteSheet(s, i);
+  const player = driller(s);
+  s.drill = { square: i, from: 0, depth: 0, perFoot: footCost(s, i), spent: 0, oil: oilDepth(s, i), stage: 'waiting', find: null };
   const d = s.drill;
   const charge = (n) => { pay(player, n); d.spent += n; };
   if (s.terrain[i] === CITY) {
@@ -347,8 +365,8 @@ export function drillDeeper(s, depth) {
 }
 
 function raiseFootage(s) {
-  const d = s.drill, factor = s.factors[s.terrain[d.square]].drill;
-  d.perFoot = Math.min(1000, d.perFoot + factor + rint(s, factor));
+  const d = s.drill, t = s.terrain[d.square], factor = s.factors[t].drill;
+  d.perFoot = Math.min(1000, d.perFoot + Math.max(1, Math.round((factor + rint(s, factor)) * drillShare(driller(s), t))));
 }
 
 function bore(s, depth, charge) {
@@ -370,6 +388,14 @@ function bore(s, depth, charge) {
 function capDry(s) {
   s.drill.stage = 'dry';
   s.sites[s.drill.square].status = 'dry';
+  finishWell(s, 'dry');
+}
+
+/** Writes the well into the books. */
+function finishWell(s, result) {
+  const { square, spent, fees = 0 } = s.drill, site = s.sites[square];
+  site.cost = (site.cost ?? 0) + spent + fees;
+  s.drillLog.push({ turn: s.turn, player: s.current, result });
 }
 
 export function stopDrill(s) {
@@ -379,7 +405,7 @@ export function stopDrill(s) {
 function strike(s) {
   const d = s.drill, site = s.sites[d.square], player = s.players[s.current];
   const t = s.terrain[d.square], factor = s.factors[t].drill;
-  const wells = rnd(s) > 0.94 ? 2 : 1;
+  const wells = rnd(s) > 1 - gusherOdds(player) ? 2 : 1;
   d.fees = 1000 * (rint(s, 5 + t) + 1) + 1000 * (rint(s, t * 25) + rint(s, factor) + factor);
   d.value = 1000 * Math.round(s.payoff[t] * site.sheet.valueLuck) * wells;
   d.wells = wells;
@@ -387,6 +413,7 @@ function strike(s) {
   pay(player, d.fees);
   player.intrinsic += d.value;
   Object.assign(site, { status: 'well', wells, player: s.current });
+  finishWell(s, wells > 1 ? 'gusher' : 'strike');
 }
 
 /** Ends the current player's go, and the round after the last player. */
@@ -411,25 +438,74 @@ function endField(s) {
 
 // ---------------------------------------------------- the end of each turn
 
+/** The price of a barrel today. It only swings from turn to turn when oil can be traded. */
+export const oilPrice = (s) => Math.max(0.01, Math.round(s.barrel * s.swing * 100) / 100);
+/** What the oil in a company's tank would bring today, before tax. */
+export const tankValue = (s, p) => Math.floor(s.players[p].tank * oilPrice(s));
+const STORAGE_LOSS = 0.03;
+
+const ownGo = (s) => s.phase === 'field' && !s.drill;
+
+/** Buys the next level of a piece of equipment. Returns a message if that isn't possible. */
+export function buyGear(s, gear) {
+  if (!s.upgrades || !ownGo(s) || typeof gear !== 'string') return 'You can only buy equipment on your own go, before you drill.';
+  const player = driller(s), price = Object.hasOwn(GEAR, gear) ? gearPrice(player, gear) : null;
+  if (price === null) return 'There is nothing better to buy.';
+  if (price > player.cash) return 'You don\'t have that much cash.';
+  pay(player, price);
+  player.gear = { ...player.gear, [gear]: (player.gear[gear] ?? 0) + 1 };
+  return null;
+}
+
+/** How much of this turn's oil goes into the tank instead of being sold: 0, 0.5 or 1. */
+export function setStore(s, share) {
+  if (s.trading && ownGo(s) && [0, 0.5, 1].includes(share)) driller(s).store = share;
+}
+
+/** Sells some or all of the oil in the tank at today's price. Returns the money it brought after tax. */
+export function sellOil(s, share = 1, p = s.current) {
+  const player = s.players[p];
+  if (!s.trading || !ownGo(s) || typeof share !== 'number' || !(share > 0 && share <= 1) || !player.tank) return 0;
+  return empty(s, player, share === 1 ? player.tank : Math.ceil(player.tank * share));
+}
+
+function empty(s, player, barrels) {
+  const gross = Math.floor(barrels * oilPrice(s)), net = gross - Math.floor(gross * s.tax);
+  player.tank -= barrels;
+  receive(player, net);
+  return net;
+}
+
 function settle(s) {
+  const lastTurn = s.turnLimit !== null && s.mode !== 'goal' && s.turn >= s.turnLimit;
   s.report = s.players.map((player, p) => {
     const lines = [];
     wellsByTerrain(s, p).forEach((wells, t) => {
       if (!wells) return;
       const payoff = s.payoff[t];
-      const each = t === CITY && s.style === 'classic' ? rint(s, 7777) + 1 : payoff / 1.5 + rint(s, payoff);
+      const normal = t === CITY && s.style === 'classic' ? rint(s, 7777) + 1 : payoff / 1.5 + rint(s, payoff);
+      const each = normal * incomeShare(player) * s.swing;
       lines.push({ terrain: t, wells, amount: Math.round(each * wells) * 1000 });
+      s.sites.forEach((site, i) => {
+        if (site.status !== 'well' || site.player !== p || s.terrain[i] !== t) return;
+        site.last = Math.round(each * site.wells) * 1000;
+        site.earned = (site.earned ?? 0) + site.last;
+      });
     });
-    const royalties = lines.reduce((sum, line) => sum + line.amount, 0);
+    const pumped = lines.reduce((sum, line) => sum + line.amount, 0), kept = s.trading ? Math.floor((pumped * player.store) / oilPrice(s)) : 0;
+    player.tank = Math.floor(player.tank * (1 - STORAGE_LOSS)) + kept;
+    const stored = Math.min(pumped, Math.round(kept * oilPrice(s))), royalties = pumped - stored;
+    if (lastTurn && player.tank) empty(s, player, player.tank); // nobody is left with oil they can't sell
     const tax = Math.floor(royalties * s.tax);
     const interest = player.cash + royalties - tax < 0 ? Math.floor(-player.cash * s.interest) : 0;
     player.cash += royalties - tax - interest;
-    const row = { lines, royalties, tax, interest, spent: player.spent, earned: player.earned, cash: player.cash, net: netWorth(player) };
+    const row = { lines, royalties, stored, tax, interest, spent: player.spent, earned: player.earned, cash: player.cash, net: netWorth(player) };
     player.spent = 0;
     player.earned = 0;
     return row;
   });
   s.history.push(s.report.map((r) => r.net));
+  s.prices.push(oilPrice(s));
   s.phase = 'report';
   checkWin(s);
 }
@@ -456,7 +532,7 @@ export function leaveReport(s) {
     for (let pass = rint(s, s.players.length) + 1; pass > 0; pass--) {
       for (let t = 1; t < s.factors.length; t++) {
         const p = rint(s, s.players.length);
-        if (!left[p][t] || rnd(s) <= s.factors[t].life / 1000) continue;
+        if (!left[p][t] || !fails(s, p, t)) continue;
         left[p][t]--;
         s.dryQueue.push({ player: p, terrain: t });
       }
@@ -466,6 +542,8 @@ export function leaveReport(s) {
   runDry(s);
 }
 
+const fails = (s, p, t) => rnd(s) > 1 - (1 - s.factors[t].life / 1000) * upkeepShare(s.players[p]);
+
 /** With hidden pools, wells fail in one strip of the board instead. */
 function dryStrip(s) {
   const [cx, cy] = xy(rint(s, SIZE)), most = 3 + rint(s, 5);
@@ -473,7 +551,7 @@ function dryStrip(s) {
     for (let y = cy - 1; y <= cy + 1; y++) {
       if (!inside(x, y) || s.dryLog.length >= most) continue;
       const i = at(x, y), site = s.sites[i];
-      if (site.status !== 'well' || rnd(s) <= s.factors[s.terrain[i]].life / 1000) continue;
+      if (site.status !== 'well' || !fails(s, site.player, s.terrain[i])) continue;
       s.dryLog.push({ player: site.player, terrain: s.terrain[i], square: i });
       loseWell(s, i, rnd(s) > 0.9);
     }
@@ -517,6 +595,8 @@ export function nextTurn(s) {
   if (s.winner) return void (s.phase = 'over');
   s.news = null;
   s.turn++;
+  // Prices wander, but are drawn back to normal.
+  if (s.trading) s.swing = Math.round(100 * Math.min(1.8, Math.max(0.5, s.swing + (1 - s.swing) * 0.25 + (rnd(s) - 0.5) * 0.6))) / 100;
   s.embargo = s.embargoNext;
   s.embargoNext = false;
   if (s.skipDrilling) {
@@ -539,7 +619,14 @@ export function upgrade(s) {
       surveyError: 0.15, accuracyKnown: true, factorsKnown: true,
     });
   }
-  if (s?.version !== 3) return null;
-  s.history ??= []; // the first games of this version didn't keep it
+  if (s?.version === 3) {
+    s.history ??= []; // the first games of this version didn't keep it
+    s.players.forEach((player) => Object.assign(player, extras()));
+    Object.assign(s, {
+      version: 4, id: Math.random().toString(36).slice(2, 12), daily: null, prices: s.history.map(() => null), drillLog: [],
+      specialties: false, upgrades: false, trading: false, swing: 1,
+    });
+  }
+  if (s?.version !== 4) return null;
   return s;
 }

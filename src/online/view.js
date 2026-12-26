@@ -5,17 +5,19 @@ const pickKeys = (from, keys) => (from ? Object.fromEntries(keys.map((key) => [k
 const SHEET = ['survey', 'rig', 'perFoot', 'maxDepth', 'seaFloor'];
 const AUCTION = ['stage', 'square', 'parcel', 'seller', 'price', 'opening', 'bidder', 'calls', 'log'];
 const DRILL = ['square', 'from', 'depth', 'perFoot', 'spent', 'stage', 'find', 'fees', 'value', 'wells'];
-const NEWS = ['id', 'title', 'text', 'player', 'squares', 'choices', 'pick'];
+const NEWS = ['id', 'title', 'text', 'player', 'squares', 'choices', 'pick', 'scene'];
 // Everything not listed here or below stays with the host, so a new secret can't slip out by accident.
 const OPEN = ['version', 'style', 'mode', 'quick', 'secret', 'turn', 'players', 'phase', 'current', 'report', 'dryQueue', 'dryLog', 'winner', 'history',
   'barrel', 'surveyExtra', 'drillExtra', 'banned', 'parks', 'embargo', 'skip', 'records', 'underInvestigation', 'president', 'terrain', 'parcel', 'owners',
-  'swap', 'land', 'accuracyKnown', 'factorsKnown', 'tax', 'interest', 'citiesOpen'];
+  'swap', 'land', 'accuracyKnown', 'factorsKnown', 'tax', 'interest', 'citiesOpen',
+  'id', 'daily', 'prices', 'drillLog', 'specialties', 'upgrades', 'trading', 'swing'];
 
 /** The game as a player at the table would know it. */
 export function publicView(s) {
   const hidden = s.secret && s.phase !== 'over';
   return {
     ...pickKeys(s, OPEN),
+    players: s.players.map(({ surveys, ...player }) => player), // without a note that computer players keep for themselves
     goal: hidden && s.goal !== null ? true : s.goal,
     turnLimit: hidden ? null : s.turnLimit,
     missed: s.missed ?? [],

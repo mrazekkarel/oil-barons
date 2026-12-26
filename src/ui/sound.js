@@ -74,6 +74,8 @@ const CUES = {
   report: () => { [988, 1319, 1568].forEach((f, k) => tone(f, k * 0.07, 0.22, { type: 'sine', level: 0.3 })); },
   paper: () => { noise(0, 0.16, { filter: 'highpass', from: 1800, to: 4200, level: 0.22 }); noise(0.14, 0.2, { filter: 'highpass', from: 3800, to: 1600, level: 0.16 }); },
   alarm: () => { for (let k = 0; k < 3; k++) tone(520, k * 0.3, 0.28, { type: 'sawtooth', level: 0.16, to: 780 }); },
+  chat: () => { tone(880, 0, 0.09, { type: 'sine', level: 0.2 }); tone(1175, 0.08, 0.12, { type: 'sine', level: 0.2 }); },
+  medal: () => tune([784, 988, 1319], 0.09, { type: 'sine', level: 0.35 }),
   win: () => tune([392, 523, 659, 784, 0, 659, 784, 1047], 0.13),
   lose: () => tune([392, 370, 349, 330], 0.2),
 };

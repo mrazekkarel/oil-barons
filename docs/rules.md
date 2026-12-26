@@ -6,7 +6,7 @@ Items marked **Decision** are where the remake has to differ from the original o
 
 ## Overview
 
-- 1 to 8 players share one screen, or play online. Each runs an oil company.
+- 1 to 8 players share one screen, or play online. Each runs an oil company. Any of them can be a computer player.
 - The board is 50 × 40 squares. Each square has one of 13 terrain types.
 - Squares are grouped into parcels. Land is owned by the parcel, and wells are drilled on single squares.
 - Each player starts with $1,500,000 and 4 random parcels.
@@ -246,16 +246,68 @@ One event per turn. There is always a 0.8% chance of wealth redistribution first
 - **Net worth chart:** the game keeps every company's net worth after each turn and draws it at the end.
 - **Map:** generated fresh, with ice in the north, ocean along the edges and desert in the south. **Decision:** we don't reuse the original map.
 
+- **Charts:** the same chart can be opened at any time, with the oil price and what every well has cost and earned.
+- **Moving map:** pumps, fires, slicks and storms are drawn on top of the board. They change nothing in the rules.
+- **Records and achievements** are kept in the player's own browser. Wins count when one person plays for themselves: online, solo or against the computer.
+
+### Computer players
+
+Not to be confused with the rival companies, which only bid. A computer player runs a whole company by the same rules as a person.
+
+- They come in three levels. Easy ones survey little, stop drilling early and make mistakes. Hard ones survey a lot, and borrow when it pays.
+- They only use what a person could know. Hidden pools, the true chance of oil and a secret goal are never looked at.
+- They bid at auctions up to what a parcel is worth to them, and go on bidding after "going" is called, as players may.
+- **Deals:** they answer an offer at once and name the price they would settle for. On 30% of turns one of them may make a person an offer.
+- They don't vote on auctions or hold up pages. In solo games there are none.
+
+### Daily challenge
+
+- Everyone gets the same map, land and first auction on the same day (UTC), against the same three computer players: easy, normal and hard.
+- 12 turns, Classic on weekdays and Reality at the weekend, without the extras below.
+- What happens later depends on what you do, so two games are never quite the same.
+- The first finished game of the day counts. After that it's practice.
+
+## Optional extras
+
+These change the original rules, so they are **off** unless switched on at the start. With all of them off, every formula above holds as written.
+
+**Company specialties.** Each company has one. Random ones are dealt without repeats as long as there are enough.
+
+| Specialty | Effect |
+|---|---|
+| Offshore crew | Rig and footage cost 40% less on lakes, coasts, ocean and arctic ocean |
+| Sharp surveyors | Surveys cost half (not the surcharge), and their error is halved |
+| Lucky wildcatters | 18% of strikes are gushers instead of 6% |
+| Land agents | Pay 20% less for land won at auction; a seller still gets the full price |
+| Careful engineers | Wells run dry half as often; maintenance and disaster repairs cost half |
+| Fine refiners | Wells pay 10% more |
+
+**Equipment.** Bought on your own go before drilling, with cash in hand. Three levels each.
+
+| Equipment | Per level | Prices |
+|---|---|---|
+| Drill bits | Rig and footage cost 12% less | $400,000, $1 million, $2.5 million |
+| Survey kit | Survey error × 0.75 | $250,000, $600,000, $1.5 million |
+| Pumps | Wells pay 8% more | $750,000, $2 million, $5 million |
+| Safety gear | 25% off the risk of running dry, maintenance and disaster repairs | $300,000, $800,000, $2 million |
+
+**Oil trading.**
+- The price of a barrel swings between 50% and 180% of its normal level. Each turn it moves a quarter of the way back to normal, plus or minus up to 30 points. Royalties move with it.
+- On your go you choose whether this turn's oil is sold, half stored or all stored, and you can sell from the tank at today's price. Tax is paid when oil is sold.
+- 3% of the oil in a tank is lost every turn.
+- Stored oil isn't part of net worth. On the last turn of a timed or solo game it is sold automatically. If the game ends any other way, it is worth nothing.
+
 ## Online play
 
 The rules are the same as around one screen. These are the **decisions** about who does what when everyone has their own.
 
 - **The host's browser runs the game.** It checks every move, and sends the others only what they would see at the table. Hidden pools, coming results, a secret goal and how keen the rivals are never leave the host. A host who opens the browser's developer tools could look them up, so play with people you trust.
 - **Connections:** browsers connect directly if their networks allow it. After 4 seconds without success the game also tries a detour through a public message server, and uses whichever works first.
-- **One company per browser**, 2 to 8 in all. Solo games and a different starting cash per company are only for games on one screen.
+- **One company per browser**, 2 to 8 in all, and the host can fill free seats with computer players. Solo games and a different starting cash per company are only for games on one screen.
 - **Pages without a choice** (results, news, the end of an auction) turn once everyone has pressed the button. The host can go on without waiting after pressing it.
 - **An auction** starts as soon as one player wants it. Skipping it takes more than half of the votes once everyone has voted, and otherwise another parcel comes up. If parcels can't be swapped, it is skipped only when more than half want that, and until then the page stays.
 - **Bidding:** one player at a time can stop the clock to bid, for 20 seconds at most. "Going" is called every 2 seconds instead of 1.1.
 - **Private deals:** one side makes an offer, and the other has to accept it.
 - **Someone who is gone** keeps their company. The host plays for them until they are back, except that nobody bids or trades land for them. The host can also step in for a player who is connected but not reacting. That ends with that player's next move.
+- **Chat:** messages go through the host to everyone and are not saved. At most 200 characters each, and 6 per player in 10 seconds.
 - **Coming back:** from the same browser, or from any other with the game's code and the same company name.
